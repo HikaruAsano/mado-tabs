@@ -11,59 +11,72 @@
     <img src="../icons/icon32.png" width="24" height="24" alt="">
     <div>
       <h1>Mado Tabs</h1>
-      <p class="sub">このウィンドウだけのルール。閉じたら消えます。</p>
+      <p class="sub">グループはこの画面だけに表示します。</p>
     </div>
   </header>
 
-  <div class="actions">
-    <button id="organize" type="button" title="手で外したタブも含めて、まとめ直します">今すぐ整理</button>
-    <button id="collapse" type="button">折りたたむ</button>
-    <button id="reset" type="button" class="danger" title="このウィンドウのルールを消して、グループを解除します">リセット</button>
-  </div>
+  <nav aria-label="表示の切り替え">
+    <button id="showGroups" aria-pressed="true" aria-controls="groupPanel">このウィンドウ</button>
+    <button id="showRules" aria-pressed="false" aria-controls="rulePanel">共通ルール</button>
+  </nav>
 
-  <label class="toggle">
-    <input type="checkbox" id="domainMode">
-    <span>ルールにないタブをサイトごとにまとめる</span>
-  </label>
-
-  <section>
+  <main id="groupPanel">
     <div class="section-head">
-      <h2>このウィンドウのルール</h2>
-      <button id="bulkToggle" type="button" class="link">まとめて編集</button>
+      <h2 id="groupSummary"></h2>
+      <button id="collapse" type="button" class="link">すべて折りたたむ</button>
     </div>
-    <div id="rules"></div>
-    <p id="rulesEmpty" class="empty" hidden>まだルールはありません。下のサイトの ＋ か「ルールを追加」から作れます。</p>
-    <div id="bulk" hidden>
-      <textarea id="bulkText" rows="7" spellcheck="false"
-        placeholder="1行に1ルール: 名前, パターン, 色(省略可)&#10;例) 開発, github.com stackoverflow.com, blue"></textarea>
-      <p class="note">カンマを含む項目は &quot; で囲みます。編集中はサイト追加・ルール化・リセットを使えません。</p>
-      <div id="bulkErrors" class="errors"></div>
-      <div class="row-end">
-        <button id="bulkCancel" type="button">キャンセル</button>
-        <button id="bulkApply" type="button" class="primary">反映</button>
+    <div id="groups"></div>
+    <div id="loose"></div>
+    <p id="noTabs" class="empty" hidden>表示するタブがありません。</p>
+    <section>
+      <label class="toggle">
+        <input type="checkbox" id="domainMode">
+        <span>この窓でルールにないタブをサイトごとにまとめる</span>
+      </label>
+      <div class="actions">
+        <button id="organize" type="button" title="外したタブも含めてまとめ直します">今すぐ整理</button>
+        <button id="reset" type="button" title="この窓の折りたたみ、除外、サイト別整理の設定を初期化します。共通ルールは残ります。">表示をリセット</button>
       </div>
-    </div>
-    <button id="addRule" type="button" class="add">＋ ルールを追加</button>
-  </section>
+    </section>
+  </main>
 
-  <section id="sitesSection" hidden>
-    <h2>開いているサイトからルールを作る</h2>
-    <div id="sites" class="chips"></div>
-  </section>
+  <div id="rulePanel" hidden>
+    <p class="note">同じプロファイルの全ウィンドウに適用し、Chrome を終了しても残ります。件数はこの窓のタブ数です。</p>
+    <section>
+      <div class="section-head">
+        <h2>全ウィンドウ共通のルール</h2>
+        <button id="bulkToggle" type="button" class="link">まとめて編集</button>
+      </div>
+      <div id="rules"></div>
+      <p id="rulesEmpty" class="empty" hidden>まだルールはありません。下のサイトの ＋ か「ルールを追加」から作れます。</p>
+      <div id="bulk" hidden>
+        <textarea id="bulkText" rows="7" spellcheck="false"
+          placeholder="1行に1ルール: 名前, パターン, 色(省略可)&#10;例) 開発, github.com stackoverflow.com, blue"></textarea>
+        <p class="note">「反映」で全ウィンドウの共通ルールをこの内容に置き換えます。カンマを含む項目は &quot; で囲みます。</p>
+        <div id="bulkErrors" class="errors"></div>
+        <div class="row-end">
+          <button id="bulkCancel" type="button">キャンセル</button>
+          <button id="bulkApply" type="button" class="primary">反映</button>
+        </div>
+      </div>
+      <button id="addRule" type="button" class="add">＋ ルールを追加</button>
+    </section>
 
-  <section id="manualSection" hidden>
-    <h2>手動で作ったグループ</h2>
-    <div id="manual"></div>
-  </section>
+    <section id="sitesSection" hidden>
+      <h2>開いているサイトからルールを作る</h2>
+      <div id="sites" class="chips"></div>
+    </section>
+
+  </div>
 
   <details id="settings">
     <summary>設定</summary>
     <label class="toggle"><input type="checkbox" id="prefDomainDefault"><span>新しいウィンドウでもサイトごとにまとめる</span></label>
     <label class="field"><span>サイトのグループを作るタブ数</span><input type="number" id="prefMinTabs" min="1" max="10"></label>
     <label class="toggle"><input type="checkbox" id="prefHost"><span>サブドメインを別のサイトとして扱う</span></label>
-    <label class="toggle"><input type="checkbox" id="prefCount"><span>折りたたんだグループにタブ数を表示</span></label>
-    <label class="toggle"><input type="checkbox" id="prefLayout"><span>ルールのグループを左端にルール順で並べる</span></label>
-    <p class="note">拡張機能が永続保存するのは設定だけです。ルールはメモリ上で管理します。Chrome 本体がグループを保存・同期する場合があります。</p>
+    <label class="toggle"><input type="checkbox" id="prefCount"><span>グループにタブ数を表示</span></label>
+    <label class="toggle"><input type="checkbox" id="prefLayout"><span>ルール順にグループを上から並べる</span></label>
+    <p class="note">共通ルールと設定はこの端末に保存します。Chrome のタブグループやブックマークは変更しません。</p>
     <p class="note" id="shortcuts"></p>
   </details>
 
@@ -77,7 +90,7 @@
       <span class="tools">
         <button type="button" class="up" title="上へ">↑</button>
         <button type="button" class="down" title="下へ">↓</button>
-        <button type="button" class="del" title="削除">×</button>
+        <button type="button" class="del" title="全ウィンドウからこのルールを削除">×</button>
       </span>
       <input class="patterns" placeholder="パターン 例) github.com *.google.com" aria-label="パターン" spellcheck="false">
       <div class="palette" hidden></div>

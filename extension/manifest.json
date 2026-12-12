@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Mado Tabs",
-  "description": "ウィンドウごとに独立したタブ自動グループ化。ルールはそのウィンドウだけで有効で、閉じると消えます。",
-  "version": "1.0.0",
+  "description": "今のウィンドウのタブを Mado Tabs 内だけで分類。整理ルールは同じ Chrome プロファイルの全ウィンドウで共有します。",
+  "version": "2.0.0",
   "minimum_chrome_version": "116",
-  "permissions": ["tabs", "tabGroups", "storage"],
+  "permissions": ["tabs", "storage"],
   "background": {
     "service_worker": "background.js",
     "type": "module"
@@ -26,7 +26,7 @@
   "commands": {
     "toggle-collapse": {
       "suggested_key": { "default": "Alt+Shift+C" },
-      "description": "グループを折りたたむ／展開"
+      "description": "Mado Tabs 内で折りたたむ／展開"
     },
     "organize-now": {
       "suggested_key": { "default": "Alt+Shift+G" },

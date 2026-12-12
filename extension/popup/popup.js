@@ -1,7 +1,7 @@
 import { COLORS, COLOR_LABELS, pickColor, rulesToText, textToRules } from '../lib/match.js';
 
 const $ = (id) => document.getElementById(id);
-const newId = () => `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+const newId = () => crypto.randomUUID();
 const plain = (list) => (list || []).map(({ id, name, patterns, color }) => ({ id, name, patterns, color }));
 
 let windowId;
@@ -12,6 +12,8 @@ let saving = Promise.resolve();
 let saveError = null;
 let replacing = false;
 let savedRules = [];
+let writes = 0;
+let refreshTimer;
 
 function el(tag, className = '', text = '') {
   const node = document.createElement(tag);
@@ -53,10 +55,11 @@ function acceptRules() {
 // another change. Reapply the disabled state whenever controls are rebuilt.
 function updateRuleControls() {
   const bulk = !$('bulk').hidden;
-  for (const b of document.querySelectorAll('#sites button, #manual button, #reset, #addRule')) {
+  for (const b of document.querySelectorAll('#sites button, #addRule')) {
     b.disabled = bulk || replacing;
   }
   $('rules').inert = replacing;
+  $('showGroups').disabled = bulk || replacing;
   $('bulkToggle').disabled = replacing;
   $('bulk').inert = replacing;
 }
@@ -77,7 +80,7 @@ function saveNow() {
   clearTimeout(saveTimer);
   saveTimer = null;
   const payload = plain(rules);
-  saving = saving.then(() => run(async () => {
+  const save = () => run(async () => {
     try {
       view = await send('setRules', { rules: payload, previous: savedRules });
       savedRules = plain(view.rules);
@@ -86,8 +89,14 @@ function saveNow() {
     } catch (e) {
       saveError = e;
       throw e;
+    } finally {
+      writes--;
     }
-  }));
+  });
+  // Dispatch immediately when idle, including the popup's final pagehide.
+  const busy = writes > 0;
+  writes++;
+  saving = busy ? saving.then(save) : save();
   return saving;
 }
 
@@ -106,12 +115,10 @@ async function flush() {
 
 function render({ rulesToo = true } = {}) {
   $('domainMode').checked = !!view.domainMode;
-  $('collapse').textContent = view.anyExpanded ? '折りたたむ' : '展開する';
-  $('collapse').disabled = view.groupCount === 0;
+  renderGroups();
   if (rulesToo) renderRules();
   else updateCounts();
   renderSites();
-  renderManual();
   renderPrefs();
   updateRuleControls();
 }
@@ -200,7 +207,7 @@ function renderSites() {
   $('sites').replaceChildren(...list.map((s) => {
     const b = el('button', 'chip');
     b.type = 'button';
-    b.title = `「${s.key}」をまとめるルールを作る`;
+    b.title = `「${s.key}」をまとめる共通ルールを作る`;
     b.append(el('span', '', s.label), el('span', 'n', String(s.count)), el('span', 'plus', '＋'));
     b.addEventListener('click', () => replaceRules(async () => {
       await flush();
@@ -211,25 +218,90 @@ function renderSites() {
   }));
 }
 
-function renderManual() {
-  const list = view.manualGroups || [];
-  $('manualSection').hidden = list.length === 0;
-  $('manual').replaceChildren(...list.map((g) => {
-    const row = el('div', 'group-row');
-    const dot = el('span', 'dot');
-    dot.style.setProperty('--c', `var(--${g.color})`);
-    const b = el('button', '', 'ルール化');
-    b.type = 'button';
-    b.title = 'このグループを、このウィンドウのルールにします';
-    b.addEventListener('click', () => replaceRules(async () => {
-      await flush();
-      view = await send('adoptGroup', { groupId: g.id });
-      acceptRules();
-      status('ルールにしました');
-    }));
-    row.append(dot, el('span', 'title', g.title || '（名前なし）'), el('span', 'n', `${g.count}タブ`), b);
-    return row;
+function tabRow(tab, grouped) {
+  const row = el('div', 'tab-row');
+  const button = el('button', 'tab-link');
+  button.dataset.tabId = tab.id;
+  button.title = tab.title;
+  if (tab.active) button.setAttribute('aria-current', 'page');
+  button.append(el('span', 'tab-title', tab.title));
+  if (tab.pinned) button.append(el('span', 'tab-host', '固定'));
+  else if (tab.host && tab.host !== tab.title) button.append(el('span', 'tab-host', tab.host));
+  button.addEventListener('click', () => run(async () => {
+    await send('activate', { tabId: tab.id });
+    if (!(await chrome.tabs.getCurrent())) window.close();
   }));
+  row.append(button);
+  if (grouped || tab.detached) {
+    const change = el('button', 'tab-action', tab.detached ? '戻す' : '外す');
+    change.title = tab.detached ? '分類に戻す' : 'ページが変わるまで、この窓のグループから外す';
+    change.addEventListener('click', () => updateWindow('detach', { tabId: tab.id, detached: !tab.detached }));
+    row.append(change);
+  }
+  return row;
+}
+
+function renderGroups() {
+  const { groups, ungrouped, prefs } = view;
+  const count = groups.reduce((n, group) => n + group.tabs.length, ungrouped.length);
+  $('groupSummary').textContent = `${groups.length} グループ · ${count} タブ`;
+  $('noTabs').hidden = count > 0;
+  $('collapse').hidden = !groups.length;
+  $('collapse').textContent = groups.some((g) => !g.collapsed) ? 'すべて折りたたむ' : 'すべて展開';
+  $('groups').replaceChildren(...groups.map((g) => {
+    const box = el('div', 'group');
+    paintSwatch(box, g.color);
+    const header = el('button', 'group-header');
+    header.setAttribute('aria-expanded', String(!g.collapsed));
+    header.append(el('span', 'chevron', g.collapsed ? '▸' : '▾'), el('span', 'group-name', g.name));
+    if (prefs.showCount) header.append(el('span', 'total', String(g.tabs.length)));
+    header.addEventListener('click', () => updateWindow('toggleGroup', { key: g.key }));
+    box.append(header);
+    if (!g.collapsed) for (const t of g.tabs) box.append(tabRow(t, true));
+    return box;
+  }));
+  $('loose').replaceChildren();
+  if (ungrouped.length) {
+    $('loose').append(el('h2', '', '未分類'), ...ungrouped.map((t) => tabRow(t, false)));
+  }
+}
+
+function updateWindow(type, extra) {
+  return run(async () => {
+    view = await send(type, extra);
+    render({ rulesToo: false });
+  });
+}
+
+// Re-read only this window when its tabs change. Never replace unsaved input
+// with an edit made in another popup. The worker also checks on save.
+function scheduleRefresh() {
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => send('describe').then((latest) => {
+    view = latest;
+    const changed = JSON.stringify(plain(view.rules)) !== JSON.stringify(savedRules);
+    if (changed && !writes && !saveTimer && !replacing && !saveError && $('bulk').hidden) {
+      acceptRules();
+    } else {
+      render({ rulesToo: false });
+    }
+  }).catch((e) => status(e.message, true)), 100);
+}
+
+function observeWindow() {
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' || (area === 'session' && changes['w:' + windowId])) scheduleRefresh();
+  });
+  chrome.tabs.onCreated.addListener((tab) => { if (tab.windowId === windowId) scheduleRefresh(); });
+  chrome.tabs.onUpdated.addListener((id, info, tab) => {
+    if (tab.windowId === windowId && ('title' in info || 'url' in info || 'pinned' in info)) scheduleRefresh();
+  });
+  chrome.tabs.onActivated.addListener((info) => { if (info.windowId === windowId) scheduleRefresh(); });
+  for (const event of [chrome.tabs.onRemoved, chrome.tabs.onMoved, chrome.tabs.onAttached, chrome.tabs.onDetached]) {
+    event.addListener((id, info) => {
+      if ((info.windowId ?? info.newWindowId ?? info.oldWindowId) === windowId) scheduleRefresh();
+    });
+  }
 }
 
 function renderPrefs() {
@@ -247,7 +319,7 @@ async function showShortcuts() {
   box.replaceChildren(el('span', '', `ショートカット: ${cmds.map((c) => `${c.shortcut || '未設定'} ${c.description}`).join(' / ')} `));
   const change = el('button', 'link', '変更');
   change.type = 'button';
-  change.addEventListener('click', () => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }));
+  change.addEventListener('click', () => chrome.tabs.create({ windowId, url: 'chrome://extensions/shortcuts' }));
   box.append(change);
 }
 
@@ -263,55 +335,26 @@ function setBulkOpen(open) {
 }
 
 function wire() {
-  $('organize').addEventListener('click', () => run(async () => {
+  function selectPanel(edit) {
+    $('groupPanel').hidden = edit;
+    $('rulePanel').hidden = !edit;
+    $('showRules').setAttribute('aria-pressed', String(edit));
+    $('showGroups').setAttribute('aria-pressed', String(!edit));
+  }
+  $('showRules').addEventListener('click', () => selectPanel(true));
+  $('showGroups').addEventListener('click', () => run(async () => {
     await flush();
-    view = await send('organize');
-    render({ rulesToo: false });
-    status('整理しました');
+    selectPanel(false);
   }));
-
-  $('collapse').addEventListener('click', () => run(async () => {
-    view = await send('collapse', { collapsed: view.anyExpanded });
-    render({ rulesToo: false });
-  }));
-
-  let armTimer = null;
-  $('reset').addEventListener('click', () => {
-    const b = $('reset');
-    if (!b.classList.contains('armed')) {
-      b.classList.add('armed');
-      b.textContent = 'もう一度押す';
-      armTimer = setTimeout(() => {
-        b.classList.remove('armed');
-        b.textContent = 'リセット';
-      }, 3000);
-      return;
-    }
-    clearTimeout(armTimer);
-    b.classList.remove('armed');
-    b.textContent = 'リセット';
-    replaceRules(async () => {
-      clearTimeout(saveTimer);
-      saveTimer = null;
-      await saving;
-      view = await send('reset');
-      acceptRules();
-      status('このウィンドウをリセットしました');
-    });
-  });
-
-  $('domainMode').addEventListener('change', (e) => run(async () => {
-    const on = e.target.checked;
-    await flush();
-    view = await send('setDomainMode', { on });
-    render({ rulesToo: false });
-  }));
+  $('organize').addEventListener('click', () => updateWindow('organize'));
+  $('collapse').addEventListener('click', () => updateWindow('collapse'));
+  $('reset').addEventListener('click', () => updateWindow('reset'));
+  $('domainMode').addEventListener('change', (e) => updateWindow('setDomainMode', { on: e.target.checked }));
 
   $('addRule').addEventListener('click', () => {
     rules.push({ id: newId(), name: '', patterns: '', color: pickColor(rules) });
     renderRules();
     $('rules').lastElementChild?.querySelector('.name')?.focus();
-    saveNow();
   });
 
   $('bulkToggle').addEventListener('click', () => {
@@ -321,8 +364,9 @@ function wire() {
       $('bulkErrors').textContent = '';
     }
     setBulkOpen(open);
+    if (!open) scheduleRefresh();
   });
-  $('bulkCancel').addEventListener('click', () => setBulkOpen(false));
+  $('bulkCancel').addEventListener('click', () => { setBulkOpen(false); scheduleRefresh(); });
   $('bulkApply').addEventListener('click', () => {
     const { rules: parsed, errors } = textToRules($('bulkText').value);
     if (errors.length) {
@@ -360,12 +404,35 @@ function wire() {
   addEventListener('pagehide', () => { if (saveTimer) saveNow(); });
 }
 
+// An unpacked installation can serve the new popup files while Chrome still
+// runs v1. Its window rules disappear on reload. Offer a read-only export
+// without sending any commands to the old native-group worker.
+async function showLegacyRules() {
+  const key = 'w:' + windowId;
+  const legacy = (await chrome.storage.session.get(key))[key]?.rules || [];
+  const text = el('textarea');
+  text.readOnly = true;
+  text.rows = 7;
+  text.value = rulesToText(legacy);
+  text.placeholder = 'このウィンドウに旧版のルールはありません。';
+  text.setAttribute('aria-label', 'このウィンドウの旧版ルール');
+  document.body.replaceChildren(
+    el('h1', '', 'Mado Tabs の更新前に'),
+    el('p', '', '再読み込みで旧版のルールが消えます。必要なウィンドウごとに下の内容をコピーして控えてください。'),
+    text,
+    el('p', 'note', 'chrome://extensions で再読み込み後、「共通ルール」→「まとめて編集」にまとめて貼り付けて「反映」を押してください。'),
+  );
+  text.select();
+}
+
 async function init() {
   if (!globalThis.chrome?.runtime?.id) {
     status('この画面は、Chromeに拡張機能として読み込むと動きます（README の手順を参照）。', true);
     return;
   }
   windowId = (await chrome.windows.getCurrent()).id;
+  if (chrome.runtime.getManifest().version.startsWith('1.')) return showLegacyRules();
+  observeWindow();
   view = await send('describe');
   wire();
   acceptRules();

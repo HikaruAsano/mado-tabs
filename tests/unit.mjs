@@ -27,11 +27,10 @@ function eq(actual, expected, what = '') {
   if (a !== b) throw new Error(`${what} expected ${b}, got ${a}`);
 }
 
-const obj = (map) => Object.fromEntries(map);
 const rule = (id, patterns, name = id, color = 'blue') => ({ id, name, patterns, color });
-const tab = (id, url, extra = {}) => ({ id, url, groupId: -1, pinned: false, index: id, ...extra });
+const tab = (id, url, extra = {}) => ({ id, url, windowId: 1, groupId: -1, pinned: false, index: id, ...extra });
 const prefs = { ...P.DEFAULT_PREFS };
-const state = (extra = {}) => ({ ...P.emptyWindowState(prefs), domainMode: false, ...extra });
+
 
 // ------------------------------------------------------------------ match.js
 
@@ -169,167 +168,87 @@ test('bulk editing preserves commas and escaped quotes and rejects broken quotin
 
 // ------------------------------------------------------------------- plan.js
 
-test('desiredTitle', () => {
-  eq(P.desiredTitle('Dev', true, 3), 'Dev (3)');
-  eq(P.desiredTitle('Dev', false, 3), 'Dev');
-  eq(P.desiredTitle('Dev', true, 0), 'Dev');
-  eq(P.desiredTitle('', true, 2), '(2)');
+const plan = (tabs, rules = [], state = {}, options = {}) => P.planWindow({
+  windowId: 1, tabs, rules, state: { ...P.emptyWindowState(), ...state }, prefs: { ...prefs, ...options },
+});
+const ids = (tabs) => tabs.map((t) => t.id);
+
+test('window state contains no shared rule list', () => {
+  eq(P.emptyWindowState(), { domainMode: true, collapsed: [], detached: {} });
+  eq(P.emptyWindowState({domainModeDefault: false}).domainMode, false);
 });
 
-test('planWindow: rule tabs grouped, others kept out', () => {
-  const tabs = [tab(1, 'https://github.com/a'), tab(2, 'https://github.com/b'), tab(3, 'https://google.com/')];
-  const { targets } = P.planWindow({ tabs, groups: [], state: state({ rules: [rule('dev', 'github.com')] }), prefs });
-  eq(obj(targets), { 1: 'rule:dev', 2: 'rule:dev', 3: null });
+test('foreign tabs never enter groups, suggestions, loose tabs or counts', () => {
+  const tabs = [tab(1, 'https://x.test/'), tab(2, 'https://x.test/', {windowId: 2}),
+    tab(3, 'https://other.test/', {windowId: 2}), tab(4, 'about:blank', {windowId: 2})];
+  const view = plan(tabs, [rule('x', 'x.test'), rule('other', 'other.test')]);
+  eq(view.groups.map((g) => ids(g.tabs)), [[1]]);
+  eq(view.rules.map((r) => r.count), [1, 0]);
+  eq(view.sites, []);
+  eq(view.ungrouped, []);
+  eq(plan(tabs).groups, []);
+  eq(plan(tabs).sites.map((s)=>s.count), [1]);
 });
 
-test('planWindow: pinned tabs, user groups and blank tabs are left alone', () => {
-  const st = state({ rules: [rule('dev', 'github.com')], bindings: { 'rule:dev': 10 } });
-  const tabs = [
-    tab(1, 'https://github.com/a', { pinned: true }),
-    tab(2, 'https://github.com/b', { groupId: 99 }), // the user's own group
-    tab(3, 'chrome://newtab/', { groupId: 10 }),      // "new tab in group"
-    tab(4, 'https://example.com/', { groupId: 10 }),  // no longer matches: out
-    tab(5, '', { pendingUrl: 'https://github.com/c' }),
-  ];
-  const groups = [{ id: 10, title: 'dev' }, { id: 99, title: 'mine' }];
-  const { targets, managed } = P.planWindow({ tabs, groups, state: st, prefs });
-  eq(obj(targets), { 4: null, 5: 'rule:dev' });
-  eq(obj(managed), { 10: 'rule:dev' });
+test('site threshold and domain mode are applied within the window', () => {
+  const tabs = [tab(1, 'https://alpha.test/'), tab(2, 'https://docs.alpha.test/'), tab(3, 'https://x.test/')];
+  eq(plan(tabs).groups.map((g) => g.key), ['site:alpha.test']);
+  eq(plan(tabs, [], {domainMode:false}).groups, []);
+  eq(plan(tabs, [], {}, {domainMinTabs:3}).groups, []);
+  eq(plan(tabs, [], {}, {domainGranularity:'host'}).groups, []);
+  eq(plan(tabs, [rule('x', 'x.test')], {domainMode:false}).groups.map(g=>g.name), ['x']);
 });
 
-test('planWindow: a tab the user pulled out stays out until it navigates', () => {
-  const st = state({ rules: [rule('dev', 'github.com')], detached: { 1: P.urlMark(tab(1, 'https://github.com/a')) } });
-  const tabs = [tab(1, 'https://github.com/a'), tab(2, 'https://github.com/b')];
-  eq(obj(P.planWindow({ tabs, groups: [], state: st, prefs }).targets), { 2: 'rule:dev' });
-  tabs[0].url = 'https://github.com/elsewhere';
-  eq(obj(P.planWindow({ tabs, groups: [], state: st, prefs }).targets), { 1: 'rule:dev', 2: 'rule:dev' });
+test('first matching rule wins, including pending navigations', () => {
+  const view = plan([tab(1, '', {pendingUrl:'https://dev.test/'})], [rule('first','dev.test'),rule('all','*')]);
+  eq(view.groups.map(g=>g.key), ['rule:first']);
+  eq(view.rules.map(r=>r.count), [1,0]);
 });
 
-test('planWindow: site groups need enough tabs, then stay while they have one', () => {
-  const tabs = [tab(1, 'https://alpha.test/1'), tab(2, 'https://news.alpha.test/2'), tab(3, 'https://beta.test/1')];
-  const st = state({ domainMode: true });
-  eq(obj(P.planWindow({ tabs, groups: [], state: st, prefs }).targets),
-    { 1: 'site:alpha.test', 2: 'site:alpha.test', 3: null });
-  st.bindings['site:beta.test'] = 7; // beta already has a group
-  eq(obj(P.planWindow({ tabs, groups: [{ id: 7, title: 'beta' }], state: st, prefs }).targets)[3], 'site:beta.test');
-  eq(obj(P.planWindow({ tabs, groups: [], state: st, prefs: { ...prefs, domainMinTabs: 1 } }).targets)[3], 'site:beta.test');
+test('window-specific collapse never mutates a rule or tab', () => {
+  const r = Object.freeze(rule('dev','dev.test'));
+  const t = Object.freeze(tab(1, 'https://dev.test/a', {groupId: 42, active: true}));
+  const view = plan([t], [r], {collapsed:['rule:dev']});
+  eq(view.groups[0].collapsed, true);
+  eq(view.groups[0].tabs[0].active, true);
+  eq(plan([t], [r]).groups[0].collapsed, false);
+  eq(t.groupId, 42);
+  eq(Object.hasOwn(r, 'count'), false);
 });
 
-test('planWindow: rules beat sites; domain mode off means no site groups', () => {
-  const tabs = [tab(1, 'https://alpha.test/1'), tab(2, 'https://alpha.test/2'), tab(3, 'https://beta.test/x')];
-  const st = state({ domainMode: true, rules: [rule('b', 'beta.test')] });
-  eq(obj(P.planWindow({ tabs, groups: [], state: st, prefs }).targets),
-    { 1: 'site:alpha.test', 2: 'site:alpha.test', 3: 'rule:b' });
-  st.domainMode = false;
-  eq(obj(P.planWindow({ tabs, groups: [], state: st, prefs }).targets), { 1: null, 2: null, 3: 'rule:b' });
+test('pinned and blank pages stay outside groups even with wildcard', () => {
+  const view = plan([tab(1,'https://x.test/', {pinned:true}),tab(2,'about:blank'),tab(3,'https://x.test/')], [rule('all','*')]);
+  eq(ids(view.ungrouped), [1,2]);
+  eq(ids(view.groups[0].tabs), [3]);
 });
 
-test('managedGroups ignores bindings whose group is gone or duplicated', () => {
-  const st = state({ bindings: { 'rule:a': 1, 'rule:b': 2, 'site:x': 1 } });
-  eq(obj(P.managedGroups(st, [{ id: 1 }])), { 1: 'rule:a' });
+test('excluding a tab lasts until navigation and does not affect other tabs', () => {
+  const t = tab(1,'https://x.test/a');
+  const other = tab(2,'https://x.test/b');
+  const state = {detached: {1: P.urlMark(t)}};
+  const r = [rule('x','x.test')];
+  eq(ids(plan([t,other], r, state).groups[0].tabs), [2]);
+  eq(plan([t],r,state).ungrouped[0].detached, true);
+  eq(ids(plan([{...t,url:other.url},other],r,state).groups[0].tabs), [1,2]);
 });
 
-test('identical titles never grant ownership, including shared groups', () => {
-  const st = state({ domainMode: true, bindings: { 'site:beta.test': 6 } });
-  const tabs = [tab(1, 'https://alpha.test/', { groupId: 5 }), tab(2, 'https://beta.test/', { groupId: 6 })];
-  const groups = [{ id: 5, title: 'alpha' }, { id: 6, title: 'beta', shared: true }];
-  const { managed, targets } = P.planWindow({ tabs, groups, state: st, prefs });
-  eq(obj(managed), {});
-  eq(obj(targets), {});
-  P.pruneState(st, tabs, groups);
-  eq(st.bindings, {});
+test('ordering only rearranges the view', () => {
+  const tabs = [tab(1, 'https://first.test/'),tab(2,'https://second.test/')];
+  const rules = [rule('b','second.test'),rule('a','first.test')];
+  eq(plan(tabs,rules).groups.map(g=>g.name), ['a','b']);
+  eq(plan(tabs,rules,{}, {autoLayout:true}).groups.map(g=>g.name), ['b','a']);
+  eq(ids(tabs), [1,2]);
 });
 
-test('a split moves only when both halves agree', () => {
-  const st = state({ rules: [rule('x', 'x.test')] });
-  const tabs = [tab(1, 'https://x.test/', { splitViewId: 2 }), tab(2, 'https://y.test/', { splitViewId: 2 })];
-  const plan = () => obj(P.planWindow({ tabs, groups: [], state: st, prefs }).targets);
-  eq(plan(), { 1: null, 2: null });
-  tabs[1].url = 'https://x.test/b';
-  eq(plan(), { 1: 'rule:x', 2: 'rule:x' });
-  tabs[1].url = 'about:blank';
-  eq(plan(), {});
-});
-
-test('absorbUserEdits: renaming/recoloring a rule group edits the rule', () => {
-  const st = state({ rules: [rule('dev', 'github.com', 'Dev', 'blue')], bindings: { 'rule:dev': 1 }, applied: { 1: { title: 'Dev', color: 'blue' } } });
-  const groups = [{ id: 1, title: 'Code', color: 'green', collapsed: false }];
-  eq(P.absorbUserEdits({ groups, state: st, prefs, newId: () => 'n' }), true);
-  eq(st.rules[0], rule('dev', 'github.com', 'Code', 'green'));
-  eq(P.absorbUserEdits({ groups, state: st, prefs, newId: () => 'n' }), false);
-});
-
-test('absorbUserEdits: a collapsed "(n)" suffix is not part of the name', () => {
-  const st = state({ rules: [rule('dev', 'github.com', 'Dev')], bindings: { 'rule:dev': 1 }, applied: { 1: { title: 'Dev (3)', color: 'blue', count: 3 } } });
-  P.absorbUserEdits({ groups: [{ id: 1, title: 'Work (3)', color: 'blue', collapsed: true }], state: st, prefs, newId: () => 'n' });
-  eq(st.rules[0].name, 'Work');
-});
-
-test('color changes preserve numeric suffixes with counting disabled', () => {
-  const st = state({ rules: [rule('dev', 'x.test', 'Work (2026)')], bindings: { 'rule:dev': 1 },
-    applied: { 1: { title: 'Work (2026)', color: 'blue', count: 0 } } });
-  P.absorbUserEdits({ groups: [{ id: 1, title: 'Work (2026)', color: 'pink', collapsed: true }],
-    state: st, prefs: { ...prefs, showCount: false } });
-  eq(st.rules[0].name, 'Work (2026)');
-  eq(st.rules[0].color, 'pink');
-});
-
-test('absorbUserEdits: renaming a site group turns it into a rule', () => {
-  const st = state({ domainMode: true, bindings: { 'site:alpha.test': 4 }, applied: { 4: { title: 'alpha', color: 'red' } } });
-  P.absorbUserEdits({ groups: [{ id: 4, title: 'Research', color: 'red', collapsed: false }], state: st, prefs, newId: () => 'n1' });
-  eq(st.rules, [{ id: 'n1', name: 'Research', color: 'red', patterns: 'site:alpha.test' }]);
-  eq(st.bindings, { 'rule:n1': 4 });
-});
-
-test('absorbUserEdits: nothing to compare against means no change', () => {
-  const st = state({ rules: [rule('dev', 'github.com', 'Dev')], bindings: { 'rule:dev': 1 } });
-  eq(P.absorbUserEdits({ groups: [{ id: 1, title: 'Other', color: 'red' }], state: st, prefs, newId: () => 'n' }), false);
-  eq(st.rules[0].name, 'Dev');
-});
-
-test('detectUserMoves: hand moves in or out of our groups are remembered', () => {
-  const st = state({ bindings: { 'rule:a': 1, 'rule:b': 2 }, lastGroups: { 10: 1, 11: 1, 12: -1, 13: 9, 14: 1 } });
-  const tabs = [
-    tab(10, 'https://a.test/out', { groupId: -1 }), // pulled out of ours
-    tab(11, 'https://a.test/same', { groupId: 1 }), // unchanged
-    tab(12, 'https://x.test/in', { groupId: 2 }),   // dropped into ours
-    tab(13, 'https://y.test/', { groupId: -1 }),    // left the user's own group: not our business
-    tab(14, 'https://a.test/moved', { groupId: 2 }),// ours -> ours
-    tab(16, 'https://new.test/', { groupId: 1 }),   // new tab, no history
-  ];
-  P.detectUserMoves({ tabs, state: st });
-  eq(st.detached, { 10: P.urlMark(tabs[0]), 12: P.urlMark(tabs[2]), 14: P.urlMark(tabs[4]) });
-});
-
-test('pinned tabs are not remembered as manual moves', () => {
-  const st = state({ bindings: { 'rule:a': 5 }, lastGroups: { 1: 5 } });
-  P.detectUserMoves({ tabs: [tab(1, 'https://example.test', { pinned: true })], state: st });
-  eq(st.detached, {});
+test('split tabs can appear in independent virtual groups', () => {
+  const tabs = [tab(1,'https://a.test/', {splitViewId: 2}),tab(2,'https://b.test/', {splitViewId: 2})];
+  eq(plan(tabs,[rule('a','a.test'),rule('b','b.test')]).groups.map(g=>g.name), ['a','b']);
 });
 
 test('long URLs have a bounded manual move marker', () => {
   const url = 'data:text/plain,' + 'a'.repeat(100000);
   eq(P.urlMark(tab(1, url)).length < 64, true);
   eq(P.urlMark(tab(1, url + 'a')) === P.urlMark(tab(1, url + 'b')), false);
-});
-
-test('pruneState drops stale bindings, looks and detached tabs', () => {
-  const st = state({
-    bindings: { 'rule:a': 1, 'rule:b': 2 },
-    applied: { 1: { title: 'a' }, 2: { title: 'b' } },
-    detached: { 10: P.urlMark(tab(10, 'https://x.test/')), 11: 'https://y.test/', 12: 'https://z.test/' },
-  });
-  P.pruneState(st, [tab(10, 'https://x.test/'), tab(11, 'https://y.test/moved')], [{ id: 1 }]);
-  eq(st.bindings, { 'rule:a': 1 });
-  eq(Object.keys(st.applied), ['1']);
-  eq(st.detached, { 10: P.urlMark(tab(10, 'https://x.test/')) });
-});
-
-test('lookFor: rule title/color, site label/hash color, missing rule', () => {
-  const st = state({ rules: [rule('dev', 'github.com', 'Dev', 'pink')] });
-  eq(P.lookFor('rule:dev', st, prefs), { base: 'Dev', color: 'pink' });
-  eq(P.lookFor('rule:gone', st, prefs), null);
-  eq(P.lookFor('site:github.com', st, prefs), { base: 'github', color: M.hashColor('github.com') });
 });
 
 test('sanitizeRules trims, fills ids and colors, drops duplicate ids', () => {
