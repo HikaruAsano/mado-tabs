@@ -1,75 +1,172 @@
-# Mado Tabs（窓タブ）
+<p align="center">
+  <img src="extension/icons/icon128.png" width="72" height="72" alt="">
+</p>
 
-現在の URL に合わせて、Chrome のタブバーにグループを自動で作成します。ポップアップを閉じていても、リンクを開いたり「戻る」「進む」を使ったりすると、タブが該当するグループに移動します。**グループはウィンドウごとに独立し、分類ルールは同じ端末の同じ Chrome プロファイルで共有します。**
+<h1 align="center">Mado Tabs</h1>
 
-たとえば「開発」という共通ルールに、ウィンドウ A で 3 タブ、B で 1 タブが一致すると、A では 3 タブ、B では 1 タブの「開発」が表示されます。該当タブのないウィンドウには「開発」は表示されません。A で折りたたんでも B の表示は変わりません。
+<p align="center">
+  Automatically group tabs by their current URL in each Chrome window.
+</p>
 
-## バージョン 2.0.0 からの更新
+<p align="center">
+  <a href="#installation">Install</a> ·
+  <a href="#shared-rules">Rules</a> ·
+  <a href="#controls-and-settings">Controls</a> ·
+  <a href="#faq">FAQ</a> ·
+  <a href="#upgrading">Upgrade</a>
+</p>
 
-`chrome://extensions` で Mado Tabs を再読み込みし、バージョンが **2.1.0** になったことを確認してください。グループの名前と色を設定するために `tabGroups` 権限が追加されます。共通ルールはそのまま使えます。
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/groups-dark.png">
+    <img src="docs/images/groups-light.png" width="340" align="top" alt="Five tabs in one window. Two belong to Development, one to Design, one to Documents, and one is ungrouped.">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/rules-dark.png">
+    <img src="docs/images/rules-light.png" width="340" align="top" alt="Shared rules for grouping GitHub under Development, Figma under Design, and Google Docs under Documents.">
+  </picture>
+</p>
 
-タブバーへのグループ作成は初期設定でオンです。ポップアップだけで分類する場合は「設定」→「Chrome のタブバーにもグループを作る」をオフにします。全ウィンドウで Mado Tabs が管理中のグループを解除します。タブは閉じません。
+With the rules above, opening a Figma link in a GitHub tab moves that tab from **Development** to **Design**. Go back and it rejoins **Development**. Chrome’s tab bar updates **even when the popup is closed**, including when a site changes the URL without reloading the page.
 
-## バージョン 1 からの更新
+## Installation
 
-**残したいルールがある場合は、ウィンドウを閉じたり拡張機能を再読み込みしたりする前にコピーしてください。** 旧版のルールはウィンドウごとの一時保存です。[Chrome の仕様](https://developer.chrome.com/docs/extensions/reference/api/storage)により、更新や再読み込みで一時保存の内容は消えます。
+Requires Google Chrome 116 or later. If you’re upgrading from version 1, [copy your rules before reloading the extension](#upgrading).
 
-1. 旧版を使っている各ウィンドウで Mado Tabs を開き、「まとめて編集」の内容をテキストファイルなどに控えます。「Mado Tabs の更新前に」と表示された場合は、その欄からコピーできます。
-2. `chrome://extensions` で Mado Tabs の再読み込みボタンを押し、バージョンが **2.1.0** になったことを確認します。別のフォルダから読み込んでいた場合は、下記の手順で新しい `extension` フォルダを読み込み、旧版は無効にしてください。
-3. 「共通ルール」→「まとめて編集」を開きます。各ウィンドウのルールをまとめ、重複を整理して貼り付けたら「反映」を押します。**入力した一覧で共通ルール全体を置き換えます。** すでに共通ルールがある場合は、残す行も含めてください。
+1. [Download the repository as a ZIP](https://github.com/HikaruAsano/mado-tabs/archive/refs/heads/main.zip) and extract it.
+2. Open `chrome://extensions` and turn on **Developer mode**.
+3. Click **Load unpacked** and select the [`extension` folder](extension/) inside the extracted repository.
+4. Open Chrome’s Extensions menu and pin Mado Tabs to the toolbar.
 
-## Chrome のタブグループについて
+**Try it out.** Open two GitHub pages in the same window. With the default settings, a group named `github` appears in the tab bar.
 
-手動で作ったグループ、共有グループ、拡張機能の再読み込みや Chrome の再起動後に残った既存グループは保護します。同じ名前でも、自動作成したグループとは別に扱います。既存グループ内のタブを自動分類の対象にするには、Chrome でそのタブをグループから外してください。Chrome 側で名前や色を変えても共通ルールには反映されません。
+The popup is in Japanese. This guide includes the Japanese labels alongside their English translations.
 
-Chrome がグループを保存してブックマークバーに表示する場合があります。Chrome の「設定」→「デザイン」で、ブックマークバーへのタブグループの表示と新しいグループの自動固定をオフにできます。これは Chrome 全体の表示設定です。[Chrome ヘルプ](https://support.google.com/chrome/answer/2391819?co=GENIE.Platform%3DDesktop&hl=ja)
+## Shared rules
 
-## 初めて読み込む場合
+Click the Mado Tabs icon, open **Shared rules** (共通ルール), and click **Add rule** (＋ ルールを追加). Enter a group name and a URL pattern. Changes save automatically. You can also click **＋** next to a suggested site to create a rule from an open tab.
 
-1. Chrome で `chrome://extensions` を開き、「デベロッパー モード」をオンにします。
-2. 「パッケージ化されていない拡張機能を読み込む」で、このリポジトリの **`extension` フォルダ**を選びます。
-3. ツールバーの拡張機能メニューから Mado Tabs をピン留めし、アイコンをクリックします。
+**Rules are shared across your Chrome profile. Each window has its own groups.** If you open three GitHub tabs in your work window and one in your research window, the Development group in your research window contains just that one tab.
 
-## このウィンドウ
+### URL patterns
 
-- ポップアップでグループ名を押すと、ポップアップ内の折りたたみと展開を切り替えられます。タブ名を押すと、そのウィンドウの該当タブに移動します。Chrome のタブバーではグループ化に伴いタブの位置が変わることがあります。
-- タブの URL が変わると、グループと件数が自動で更新されます。「戻る」「進む」や、ページの再読み込みを伴わない URL の変更にも対応します。
-- ルールに一致するタブは 1 枚から表示します。サイト別の自動整理がオンの場合、ルールに一致しないタブも、同じサイトがこのウィンドウに 2 枚以上あるとまとまります。最低枚数は「設定」で変更できます。
-- ピン留めしたタブ、新しいタブ、空白ページは「未分類」に表示します。
-- ポップアップは手動グループ内のタブも含めて分類します。タブバーでは、保護されたグループ内のタブをサイト別の最低枚数に含めません。分割ビューは両方のタブが同じ分類のときだけグループに入れます。
-- 「外す」でそのタブを一時的に未分類にし、「戻す」で元に戻します。除外は URL が変わったときや、別のウィンドウに移動したときにも解除されます。
-- 「今すぐ整理」でこのウィンドウの除外をすべて解除します。「表示をリセット」はさらに折りたたみを解除し、サイト別の自動整理を初期設定に戻します。共通ルールは残ります。
-- `Alt+Shift+C` で一括の折りたたみと展開、`Alt+Shift+G` で「今すぐ整理」を実行できます。割り当ては `chrome://extensions/shortcuts` で変更できます。
+| Match by | Pattern | Matches |
+| --- | --- | --- |
+| Site | `site:github.com` | GitHub and its subdomains, including `gist.github.com` |
+| Host | `host:docs.google.com` | Pages on `docs.google.com` |
+| Part of a URL | `docs.google.com/spreadsheets` | Google Sheets |
+| Wildcard | `github.com/*/issues` | Issues pages across GitHub repositories |
+| Multiple alternatives | `site:github.com site:stackoverflow.com` | Either site |
 
-## 共通ルール
+**The first matching rule wins.** To give GitHub Issues its own group, use the ↑ and ↓ buttons to place `github.com/*/issues` above `site:github.com`.
 
-「＋ ルールを追加」で名前とパターンを入力すると自動保存されます。「開いているサイトからルールを作る」の ＋ でも追加できます。編集・削除・並べ替えは同じプロファイルの全ウィンドウに適用されます。各ルールの件数とサイト候補は、今のウィンドウだけを対象に計算します。
+- Both `site:` and `host:` ignore a leading `www.`.
+- URL matching is case-insensitive. Include `?` or `#` in a pattern to match against the full URL, including the query string and fragment.
+- Separate alternatives with spaces. Use `*` to match any sequence of characters.
 
-- 上から順に判定し、最初に一致したルールが優先されます。↑↓ で優先順位を変更できます。
-- `site:example.com` はサブドメインを含むサイト単位、`host:docs.example.com` はホスト単位で照合します。先頭の `www.` は省略します。
-- 通常のパターンは URL の部分一致です。スペースで複数の候補を区切り、`*` をワイルドカードとして使えます。`?` や `#` を含まないパターンではクエリとフラグメントを無視します。
-- 「まとめて編集」は 1 行に 1 ルールで、色は省略できます。カンマを含む項目はダブルクォートで囲み、項目内の `"` は `""` と書きます。
+### Bulk editing
+
+To recreate the groups in the screenshots, open **Shared rules → Bulk edit** (共通ルール → まとめて編集) and paste these lines.
 
 ```csv
-開発, site:github.com site:stackoverflow.com, blue
-資料, docs.google.com/spreadsheets, 黄
-"開発, 仕事", "example.com/a,b", green
+Development, site:github.com, blue
+Design, site:figma.com, pink
+Documents, host:docs.google.com, green
 ```
 
-## 保存範囲と権限
+Write one rule per line in the form `Name, Patterns, Color`. Color is optional. Enclose fields containing commas in double quotes, as in `"Development, Work"`. Write `""` for a literal double quote inside a quoted field.
 
-| 内容 | 範囲と保存期間 |
-|---|---|
-| ルールの名前・パターン・色・順序、共通設定 | `chrome.storage.local` に保存。Chrome を終了しても残り、別プロファイルや別端末には同期しません。 |
-| 折りたたみ、一時的な除外、サイト別整理のオン・オフ、管理中のグループ ID と分類の対応 | `chrome.storage.session` にウィンドウごとに保存。ウィンドウを閉じると破棄します。 |
-| グループに属するタブ、件数、サイト候補 | 現在のウィンドウのタブから計算します。タブの一覧や閲覧履歴を永続保存しません。 |
+> [!WARNING]
+> **Apply (反映) replaces the entire rule list across all windows.** Include any existing rules you want to keep.
 
-`tabs` 権限はタブのタイトルと URL の取得に、`tabGroups` 権限は Chrome のグループの確認と名前・色の設定に、`storage` 権限は上記の保存に使います。ルールに入力した URL や、サイト候補から追加したドメインはルールの一部として保存されます。ブックマークの管理権限は使いません。
+## Controls and settings
 
-## テスト
+In **This window** (このウィンドウ), click a tab title to switch to that tab. Click a group name to collapse or expand it in the popup.
+
+| Action | Control |
+| --- | --- |
+| Temporarily exclude a tab from grouping | Click **Exclude** (外す) next to the tab. Click **Restore** (戻す) to include it again. |
+| Clear all exclusions in this window | **Organize now** (今すぐ整理) or <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>G</kbd> |
+| Collapse or expand all groups in the popup | **Collapse all** (すべて折りたたむ), **Expand all** (すべて展開), or <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd> |
+| Clear exclusions, expand groups, and restore the default site grouping setting for this window | **Reset view** (表示をリセット). Your shared rules stay intact. |
+
+An exclusion also ends when the tab’s URL changes or you move it to another window. Customize shortcuts at `chrome://extensions/shortcuts`.
+
+### Automatic site grouping
+
+A shared rule can form a group with **a single matching tab**. Mado Tabs groups the remaining tabs by site. By default, a site group appears when **two or more tabs** from that site are open in the same window.
+
+- In **This window**, turn site grouping on or off for the current window.
+- In **Settings** (設定), choose the minimum number of tabs (1–10), whether to treat subdomains as separate sites, and whether new windows start with site grouping enabled.
+
+## FAQ
+
+<details>
+<summary><strong>Why does a group appear in the popup but not in Chrome’s tab bar?</strong></summary>
+
+Open **Settings** (設定) and make sure **Create groups in Chrome’s tab bar** (Chrome のタブバーにもグループを作る) is on. If it is, check which tabs are eligible.
+
+- Mado Tabs protects manually created groups, shared Chrome groups, and groups that remain after an extension reload or browser restart. To include a tab in automatic grouping, remove it from its existing group in Chrome.
+- Tabs in protected groups count toward popup totals. Only eligible tabs count toward the minimum for a site group in the tab bar.
+- Tabs in a split view stay together. Mado Tabs groups them only when both belong in the same group.
+- Pinned tabs, Chrome’s New Tab page, and blank pages stay ungrouped.
+
+</details>
+
+<details>
+<summary><strong>Can I group tabs in the popup without changing their order in Chrome?</strong></summary>
+
+Yes. In **Settings**, turn off **Create groups in Chrome’s tab bar**. This **ungroups all tabs managed by Mado Tabs across all windows** and leaves the tabs open. While the setting is on, Chrome may reorder tabs to keep group members together.
+
+</details>
+
+<details>
+<summary><strong>Why do groups still appear on the bookmarks bar?</strong></summary>
+
+Chrome can save tab groups. In Chrome’s **Settings → Appearance**, you can hide tab groups from the bookmarks bar and turn off automatic pinning for new groups. These settings apply across Chrome. See [Chrome Help](https://support.google.com/chrome/answer/2391819?co=GENIE.Platform%3DDesktop&hl=en).
+
+</details>
+
+## Upgrading
+
+**From version 2.0.0**, update the files in the folder you originally loaded, then reload Mado Tabs at `chrome://extensions`. Your shared rules carry over.
+
+Version **2.1.0** adds the `tabGroups` permission and enables grouping in Chrome’s tab bar by default.
+
+<details>
+<summary><strong>From version 1? Copy your rules before reloading the extension.</strong></summary>
+
+Version 1 stores rules temporarily in each window. Closing a window or reloading the extension clears those rules.
+
+1. In each window, copy the contents of **Bulk edit** (まとめて編集) to a text file. If you see **Before updating Mado Tabs** (Mado Tabs の更新前に), copy the rules from that screen.
+2. Reload Mado Tabs at `chrome://extensions` and confirm the version is **2.1.0**. If you moved the extension, load the new `extension` folder and disable the old copy.
+3. Combine the rules from all windows, remove duplicates, and include any shared rules you want to keep. Paste the complete list into **Shared rules → Bulk edit** and click **Apply** (反映).
+
+</details>
+
+## Storage and permissions
+
+| Storage | What Mado Tabs saves | How long it lasts |
+| --- | --- | --- |
+| `chrome.storage.local` | Rule names, patterns, colors, order, and shared settings | Persists across Chrome restarts in the same profile |
+| `chrome.storage.session` | Collapsed groups, exclusions, site grouping preferences, and the mapping between managed group IDs and rules or sites in each window | Until you close the window or reload the extension |
+
+Mado Tabs calculates counts and site suggestions from open tabs. It does not keep a permanent copy of your tab list or browsing history. URLs and domains you add to rules stay on this device in the current Chrome profile.
+
+The [extension manifest](extension/manifest.json) requests three permissions.
+
+- `tabs` lets Mado Tabs read tab titles and URLs.
+- `tabGroups` lets it inspect groups and set their names and colors.
+- `storage` lets it save rules and preferences.
+
+## Tests
+
+With Python 3.10 or later and Google Chrome installed, run the following command from the repository root.
 
 ```bash
 python3 tests/run_tests.py
 ```
 
-Python 3.10 以上の標準ライブラリと Google Chrome を使用します。Chrome の場所が異なる場合は環境変数 `CHROME` で指定できます。専用の一時プロファイルとローカルのテストサーバーを使い、ルール照合、複数ウィンドウの分離、既存の Chrome グループの保持、ポップアップ操作、Chrome 再起動後の保存を検証します。`--screenshot popup.png` でポップアップの画面も保存できます。
+The [test runner](tests/run_tests.py) uses a temporary Chrome profile and a local server. It checks URL changes, grouping across windows, protection of manual groups, popup controls, and persistence across browser restarts.
+
+Set the `CHROME` environment variable to specify the path to the Chrome executable. Add `--screenshot popup.png` to save an image of the popup.
