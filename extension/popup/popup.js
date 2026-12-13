@@ -13,7 +13,8 @@ let saveError = null;
 let replacing = false;
 let savedRules = [];
 let writes = 0;
-let refreshTimer;
+let refreshing = false;
+let refreshRequested = false;
 
 function el(tag, className = '', text = '') {
   const node = document.createElement(tag);
@@ -273,19 +274,32 @@ function updateWindow(type, extra) {
   });
 }
 
-// Re-read only this window when its tabs change. Never replace unsaved input
-// with an edit made in another popup. The worker also checks on save.
+// Batch events without postponing the refresh on every URL or title change.
+// Events received during the worker query request one more pass.
 function scheduleRefresh() {
-  clearTimeout(refreshTimer);
-  refreshTimer = setTimeout(() => send('describe').then((latest) => {
-    view = latest;
+  refreshRequested = true;
+  if (refreshing) return;
+  refreshing = true;
+  setTimeout(refresh, 50);
+}
+
+async function refresh() {
+  refreshRequested = false;
+  try {
+    view = await send('describe');
+    // Never replace unsaved input with an edit made in another popup.
     const changed = JSON.stringify(plain(view.rules)) !== JSON.stringify(savedRules);
     if (changed && !writes && !saveTimer && !replacing && !saveError && $('bulk').hidden) {
       acceptRules();
     } else {
       render({ rulesToo: false });
     }
-  }).catch((e) => status(e.message, true)), 100);
+  } catch (e) {
+    status(e.message, true);
+  } finally {
+    refreshing = false;
+    if (refreshRequested) scheduleRefresh();
+  }
 }
 
 function observeWindow() {
@@ -294,8 +308,11 @@ function observeWindow() {
   });
   chrome.tabs.onCreated.addListener((tab) => { if (tab.windowId === windowId) scheduleRefresh(); });
   chrome.tabs.onUpdated.addListener((id, info, tab) => {
-    if (tab.windowId === windowId && ('title' in info || 'url' in info || 'pinned' in info)) scheduleRefresh();
+    if (tab.windowId !== windowId) return;
+    if ('url' in info || 'status' in info || 'title' in info || 'pinned' in info) scheduleRefresh();
   });
+  // Prerendered pages can replace a tab with a new ID.
+  chrome.tabs.onReplaced.addListener(scheduleRefresh);
   chrome.tabs.onActivated.addListener((info) => { if (info.windowId === windowId) scheduleRefresh(); });
   for (const event of [chrome.tabs.onRemoved, chrome.tabs.onMoved, chrome.tabs.onAttached, chrome.tabs.onDetached]) {
     event.addListener((id, info) => {
@@ -306,6 +323,7 @@ function observeWindow() {
 
 function renderPrefs() {
   const p = view.prefs;
+  $('prefNative').checked = p.nativeGroups;
   $('prefDomainDefault').checked = !!p.domainModeDefault;
   if (document.activeElement !== $('prefMinTabs')) $('prefMinTabs').value = p.domainMinTabs;
   $('prefHost').checked = p.domainGranularity === 'host';
@@ -394,6 +412,7 @@ function wire() {
     render({ rulesToo: false });
     status('設定を保存しました');
   });
+  $('prefNative').addEventListener('change', (e) => setPrefs({ nativeGroups: e.target.checked }));
   $('prefDomainDefault').addEventListener('change', (e) => setPrefs({ domainModeDefault: e.target.checked }));
   $('prefMinTabs').addEventListener('change', (e) => setPrefs({ domainMinTabs: Number(e.target.value) }));
   $('prefHost').addEventListener('change', (e) => setPrefs({ domainGranularity: e.target.checked ? 'host' : 'site' }));

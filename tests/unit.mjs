@@ -3,6 +3,7 @@
 // `node tests/unit.mjs` works too.
 
 import * as M from '../extension/lib/match.js';
+import { nativeTargets } from '../extension/lib/native.js';
 import * as P from '../extension/lib/plan.js';
 
 const log = typeof print === 'function' ? print : console.log; // eslint-disable-line no-undef
@@ -205,6 +206,16 @@ test('first matching rule wins, including pending navigations', () => {
   eq(view.rules.map(r=>r.count), [1,0]);
 });
 
+test('an uncommitted navigation cannot move an existing tab or cancel its exclusion', () => {
+  const current = tab(1, 'https://dev.test/');
+  const loading = { ...current, pendingUrl: 'https://docs.test/' };
+  const rules = [rule('dev', 'dev.test'), rule('docs', 'docs.test')];
+  eq(plan([loading], rules).groups.map(g => g.key), ['rule:dev']);
+  const state = { detached: { 1: P.urlMark(current) } };
+  eq(plan([loading], rules, state).ungrouped[0].detached, true);
+  eq(plan([tab(1, loading.pendingUrl)], rules, state).groups.map(g => g.key), ['rule:docs']);
+});
+
 test('window-specific collapse never mutates a rule or tab', () => {
   const r = Object.freeze(rule('dev','dev.test'));
   const t = Object.freeze(tab(1, 'https://dev.test/a', {groupId: 42, active: true}));
@@ -242,7 +253,23 @@ test('ordering only rearranges the view', () => {
 
 test('split tabs can appear in independent virtual groups', () => {
   const tabs = [tab(1,'https://a.test/', {splitViewId: 2}),tab(2,'https://b.test/', {splitViewId: 2})];
-  eq(plan(tabs,[rule('a','a.test'),rule('b','b.test')]).groups.map(g=>g.name), ['a','b']);
+  const { groups } = plan(tabs,[rule('a','a.test'),rule('b','b.test')]);
+  eq(groups.map(g=>g.name), ['a','b']);
+  eq([...nativeTargets(tabs, groups, {}, prefs)], [[1, null], [2, null]]);
+  const together = plan(tabs, [rule('same','*')]).groups;
+  eq([...nativeTargets(tabs, together, {}, prefs)], [[1, 'rule:same'], [2, 'rule:same']]);
+  tabs[0].groupId = 42;
+  eq([...nativeTargets(tabs, together, {}, prefs)], []);
+});
+
+test('Chrome site thresholds exclude protected tabs and popup-only mode releases only owned tabs', () => {
+  const tabs = [tab(1, 'https://a.test/'), tab(2, 'https://a.test/b', {groupId: 42}),
+    tab(3, 'https://a.test/c', {pinned: true})];
+  const { groups } = plan(tabs);
+  eq([...nativeTargets(tabs, groups, {}, prefs)], [[1, null]]);
+  const bindings = {'site:a.test': 42};
+  eq([...nativeTargets(tabs, groups, bindings, prefs)], [[1, 'site:a.test'], [2, 'site:a.test']]);
+  eq([...nativeTargets(tabs, groups, bindings, {...prefs, nativeGroups: false})], [[1, null], [2, null]]);
 });
 
 test('long URLs have a bounded manual move marker', () => {

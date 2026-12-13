@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Mado Tabs",
-  "description": "今のウィンドウのタブを Mado Tabs 内だけで分類。整理ルールは同じ Chrome プロファイルの全ウィンドウで共有します。",
-  "version": "2.0.0",
+  "description": "現在の URL に合わせて Chrome のタブをウィンドウごとに自動でグループ化。整理ルールは同じ Chrome プロファイルで共有します。",
+  "version": "2.1.0",
   "minimum_chrome_version": "116",
-  "permissions": ["tabs", "storage"],
+  "permissions": ["tabs", "tabGroups", "storage"],
   "background": {
     "service_worker": "background.js",
     "type": "module"

@@ -1,8 +1,9 @@
-// Derive the popup from one window's current tabs. No native group IDs,
+// Classify one window's current tabs. No native group IDs,
 // window references or browsing data are ever attached to a shared rule.
 import { compileRules, findRule, hashColor, isNeutralUrl, siteOf } from './match.js';
 
 export const DEFAULT_PREFS = {
+  nativeGroups: true,
   domainModeDefault: true,
   domainMinTabs: 2,
   domainGranularity: 'site',
@@ -14,7 +15,9 @@ export function emptyWindowState(prefs = DEFAULT_PREFS) {
   return { domainMode: prefs.domainModeDefault, collapsed: [], detached: {} };
 }
 
-export const tabUrl = (tab) => tab.pendingUrl || tab.url || '';
+// A navigation can redirect or be cancelled. Only use the pending URL
+// before the tab has its first committed page.
+export const tabUrl = (tab) => tab.url || tab.pendingUrl || '';
 
 // A compact change detector for manual moves. A data URL can otherwise
 // consume the session quota on its own. This is not an authentication token.

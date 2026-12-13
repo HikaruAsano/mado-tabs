@@ -181,6 +181,16 @@ globalThis.T = {
   async native(windowId) {
     return (await chrome.tabs.query({windowId})).map(t=>[t.id,t.groupId,t.index]);
   },
+  async group(tabId) {
+    const {groupId} = await chrome.tabs.get(tabId);
+    return groupId === -1 ? null : chrome.tabGroups.get(groupId);
+  },
+  async waitGroup(tabId, title) {
+    return T.until(async () => {
+      const group = await T.group(tabId);
+      return title === null ? group === null : group?.title === title && group;
+    }, 'Chrome tab ' + tabId + ' in ' + title);
+  },
   async tabByUrl(windowId, host, path) {
     const tabs = await chrome.tabs.query({ windowId });
     return tabs.find((t) => T.short(t.pendingUrl || t.url) === `${host}/${path}`);
@@ -229,12 +239,23 @@ def run_scenarios(s: Suite):
         s.until("![...(await chrome.tabs.query({windowId:T.a})), ...(await chrome.tabs.query({windowId:T.b}))].some(t=>t.pendingUrl)", "pages loaded")
         eq(s.js("return (await T.view(T.a)).groups.map(g=>[g.name,g.tabs.length])"), [["alpha", 2]])
         eq(s.js("return (await T.view(T.b)).groups[0].tabs.every(t=>t.title.includes('/b'))"), True)
-        eq(s.js("return (await T.native(T.a)).map(t=>t[1]);"), [-1,-1,-1])
-        eq(s.js("return chrome.runtime.getManifest().permissions;"), ["tabs", "storage"])
-    s.check("same site in two windows forms separate popup lists without native groups", setup)
+        eq(s.js("""
+          const groups = [];
+          for (const windowId of [T.a, T.b]) {
+            const [first, second, third] = await T.native(windowId);
+            const g = await T.waitGroup(first[0], 'alpha');
+            if (g.windowId !== windowId || (await T.group(second[0]))?.id !== g.id || await T.group(third[0])) return false;
+            groups.push(g.id);
+          }
+          return groups[0] !== groups[1];
+        """), True)
+        eq(s.js("return chrome.runtime.getManifest().permissions;"), ["tabs", "tabGroups", "storage"])
+    s.check("site groups appear in Chrome and the popup separately for each window", setup)
 
     def local_domain_mode():
         s.js("await T.handle({type:'setDomainMode',windowId:T.a,on:false});")
+        s.until("(await chrome.tabGroups.query({windowId:T.a})).length === 0", "site group removed in A")
+        eq(s.js("return (await chrome.tabGroups.query({windowId:T.b})).map(g=>g.title);"), ["alpha"])
         eq(s.js("return [(await T.view(T.a)).groups.length,(await T.view(T.b)).groups.length];"), [0, 1])
     s.check("automatic site grouping is window-local", local_domain_mode)
 
@@ -264,6 +285,32 @@ def run_scenarios(s: Suite):
         """)
         eq(result, [[[["Work", 2], ["Only A", 1]], [2,1]], [[["Work", 2]], [2,0]], [[["Work", 1]], [1,0]]])
     s.check("global rules apply to current and future windows with counts and empty groups isolated", shared_rules)
+
+    def native_navigation():
+        result = s.js("""
+          const windowId = await T.win([T.u('alpha.test','start')]);
+          try {
+            const [first] = await chrome.tabs.query({windowId});
+            const work = await T.waitGroup(first.id, 'Work');
+            const tab = await chrome.tabs.create({windowId, url:T.u('alpha.test','new'), active:false});
+            const joined = await T.waitGroup(tab.id, 'Work');
+            await chrome.tabs.update(tab.id, {url:T.u('beta.test','docs')});
+            const other = await T.waitGroup(tab.id, 'Only A');
+            await chrome.tabs.update(tab.id, {url:T.u('news.test','outside')});
+            await T.waitGroup(tab.id, null);
+            const remaining = await chrome.tabGroups.query({windowId});
+            await chrome.tabs.update(tab.id, {url:T.u('alpha.test','back')});
+            const back = await T.waitGroup(tab.id, 'Work');
+            await chrome.tabs.update(tab.id, {pinned:true});
+            await T.waitGroup(tab.id, null);
+            await chrome.tabs.update(tab.id, {pinned:false});
+            const unpinned = await T.waitGroup(tab.id, 'Work');
+            return [work.color, joined.id === work.id, other.color, other.id !== work.id,
+                    remaining.map(g=>g.title), back.id === work.id, unpinned.id === work.id];
+          } finally { await chrome.windows.remove(windowId); }
+        """)
+        eq(result, ["purple", True, "red", True, ["Work"], True, True])
+    s.check("without opening a popup, new and navigating tabs join, switch and leave Chrome groups", native_navigation)
 
     def toolbar_popups():
         for key, expected in [("B", ["alpha.test/b1", "alpha.test/b2"]),
@@ -304,11 +351,16 @@ def run_scenarios(s: Suite):
         result = s.js("""
           const t = await T.tabByUrl(T.a,'alpha.test','a1');
           const detach = () => T.handle({type:'detach',windowId:T.a,tabId:t.id,detached:true});
+          await T.waitGroup(t.id, 'Work');
           const d = await detach();
+          await T.waitGroup(t.id, null);
           const b = await T.view(T.b);
           const back = await T.handle({type:'organize',windowId:T.a});
+          await T.waitGroup(t.id, 'Work');
           await detach();
+          await T.waitGroup(t.id, null);
           await chrome.tabs.update(t.id,{url:T.u('alpha.test','new')});
+          await T.waitGroup(t.id, 'Work');
           await T.until(async()=> (await T.view(T.a)).rules[0].count === 2, 'rejoin');
           return [d.ungrouped.some(x=>x.id===t.id && x.detached), d.rules[0].count,b.rules[0].count,back.rules[0].count];
         """)
@@ -326,26 +378,34 @@ def run_scenarios(s: Suite):
           }
           await T.handle({windowId:T.b,type:'activate',tabId:t.id});
           const a = await T.view(T.a), b = await T.view(T.b);
+          const group = await T.waitGroup(t.id, 'Work');
           return [failures,(await chrome.tabs.get(t.id)).windowId === T.b,(await chrome.tabs.get(t.id)).active,
-                  a.rules[0].count,b.rules[0].count,(await chrome.tabs.get(t.id)).groupId];
+                  a.rules[0].count,b.rules[0].count,group.windowId === T.b];
         """)
-        eq(result, [2,True,True,1,3,-1])
+        eq(result, [2,True,True,1,3,True])
     s.check("a moved tab stays in B and clicks from a stale A view are rejected", move_and_activate)
 
     def preserve_native_group():
         result = s.js("""
           const ids = (await chrome.tabs.query({windowId:T.b})).slice(0,2).map(t=>t.id);
           const gid = await chrome.tabs.group({tabIds:ids,createProperties:{windowId:T.b}});
-          const before = await T.native(T.b);
+          await chrome.tabGroups.update(gid, {title:'All',color:'pink'});
+          // Chrome can shift indices as it brings tabs on either side together.
+          const manual = async () => (await T.native(T.b)).filter(t=>t[1]===gid).map(t=>t[0]);
+          const before = await manual();
           await T.handle({type:'setPrefs',windowId:T.b,prefs:{autoLayout:true}});
           for (const type of ['organize','collapse','reset']) await T.handle({windowId:T.b,type});
           await T.handle({type:'setRules',windowId:T.a,rules:[{name:'All',patterns:'*'}]});
           const v = await T.view(T.b);
-          return [v.groups.length,v.groups[0].tabs.length,before.some(t=>t[1]===gid),
-                  JSON.stringify(before) === JSON.stringify(await T.native(T.b))];
+          const managed = await T.until(async () => (await chrome.tabGroups.query({windowId:T.b}))
+            .find(g=>g.title==='All' && g.id!==gid), 'separate automatic group');
+          const original = await chrome.tabGroups.get(gid);
+          const count = (await chrome.tabs.query({windowId:T.b,groupId:managed.id})).length;
+          return [v.groups.length,v.groups[0].tabs.length,count,original.title,original.color,
+                  JSON.stringify(before) === JSON.stringify(await manual())];
         """)
-        eq(result,[1,4,True,True])
-    s.check("existing Chrome group, tab positions and membership survive all popup operations", preserve_native_group)
+        eq(result,[1,4,2,"All","pink",True])
+    s.check("a same-name manual Chrome group retains its color, member order and tabs", preserve_native_group)
 
     def concurrent_changes():
         result = s.js("""
@@ -383,9 +443,87 @@ def run_scenarios(s: Suite):
 
     def closing():
         s.js("await chrome.windows.remove(T.b);")
-        s.until("Object.keys(await chrome.storage.session.get('w:'+T.b)).length === 0","B state removed")
+        s.until("Object.keys(await chrome.storage.session.get(['w:'+T.b,'native:'+T.b])).length === 0","B state removed")
         eq(s.js("return (await T.view(T.a)).rules.length;"),2)
     s.check("closing a window drops its state but preserves the shared rules", closing)
+
+    def native_rule_edits():
+        result = s.js("""
+          const windowId = await T.win([T.u('edit.test', 'page'), T.u('docs.test', 'page')]);
+          const [a, b] = await chrome.tabs.query({windowId});
+          const set = rules => T.handle({type:'setRules',windowId:T.a,rules});
+          try {
+            const one = {id:'one',name:'A',patterns:'site:edit.test',color:'blue'};
+            const two = {id:'two',name:'B',patterns:'site:docs.test',color:'yellow'};
+            await set([one, two]);
+            const first = await T.waitGroup(a.id, 'A');
+            await T.waitGroup(b.id, 'B');
+            await set([{...one,name:'Renamed',color:'green'}, two]);
+            const renamed = await T.waitGroup(a.id, 'Renamed');
+            await set([{...one,patterns:two.patterns}, {...two,patterns:one.patterns}]);
+            await T.waitGroup(a.id, 'B');
+            await T.waitGroup(b.id, 'A');
+            const count = (await chrome.tabGroups.query({windowId})).length;
+            await set([]);
+            await T.waitGroup(a.id, null);
+            await T.waitGroup(b.id, null);
+            return [renamed.id === first.id, renamed.color, count,
+                    (await chrome.tabGroups.query({windowId})).length];
+          } finally { await chrome.windows.remove(windowId); }
+        """)
+        eq(result, [True, "green", 2, 0])
+    s.check("shared rule edits rename, recolor, swap and remove Chrome groups in another window", native_rule_edits)
+
+    def live_navigation():
+        window_id, tab_id = s.js("""
+          const windowId = await T.win([T.u('nav.test','work/start')]);
+          const [tab] = await chrome.tabs.query({windowId});
+          await T.handle({type:'setRules',windowId,rules:[
+            {name:'Inbox',patterns:'#inbox'}, {name:'Work',patterns:'/work/'}]});
+          await chrome.tabs.create({windowId,url:chrome.runtime.getURL('popup/popup.html')});
+          await T.until(async () => (await chrome.tabs.query({windowId})).every(t => t.status === 'complete'),
+                        'page and popup loaded');
+          return [windowId, tab.id];
+        """)
+        try:
+            def attach(part):
+                target = next(t for t in s.cdp.send("Target.getTargets")["targetInfos"]
+                              if t["type"] == "page" and part in t["url"])
+                return s.cdp.send("Target.attachToTarget", {"targetId": target["targetId"], "flatten": True})["sessionId"]
+
+            page, popup = attach("nav.test:"), attach("/popup/popup.html")
+
+            def expect_group(name, counts, *, changing=False):
+                # Read only the open popup. Asking the worker for a new view would mask stale UI.
+                for i in range(60):
+                    if changing:
+                        s.cdp.evaluate(page, f"history.replaceState(null, '', '/work/{i}')")
+                    time.sleep(0.03)
+                    actual = s.cdp.evaluate(popup, f"""(() => {{
+                      const row = document.querySelector('[data-tab-id="{tab_id}"]');
+                      const group = row?.closest('.group')?.querySelector('.group-name')?.textContent;
+                      return [row?.closest('#loose') ? '未分類' : group,
+                              [...document.querySelectorAll('#rules .count')].map(c => c.textContent)];
+                    }})()""")
+                    native = s.js(f"return (await T.group({tab_id}))?.title ?? '未分類';")
+                    if actual == [name, counts] and native == name:
+                        return
+                eq(actual, [name, counts], "live popup membership and counts")
+                eq(native, name, "live Chrome tab group")
+
+            expect_group("Work", ["0タブ", "1タブ"])
+            s.cdp.evaluate(page, "location.assign('/outside')")
+            expect_group("未分類", ["0タブ", "0タブ"])
+            expect_group("Work", ["0タブ", "1タブ"], changing=True)
+            s.cdp.evaluate(page, "history.pushState(null, '', '#inbox')")
+            expect_group("Inbox", ["1タブ", "0タブ"])
+            s.cdp.evaluate(page, "history.back()")
+            expect_group("Work", ["0タブ", "1タブ"])
+            s.cdp.evaluate(page, "history.forward()")
+            expect_group("Inbox", ["1タブ", "0タブ"])
+        finally:
+            s.js(f"await chrome.windows.remove({window_id});")
+    s.check("open popup follows links, continuous URL changes and history navigation", live_navigation)
 
     def popup_ui():
         s.js("await T.handle({type:'setRules',windowId:T.a,rules:[]});")
@@ -463,7 +601,12 @@ def run_scenarios(s: Suite):
         eq(ui("return $('#groups .group-name').textContent;"), "New", "cancel picks up the external edit")
         ui("$('#groups .tab-link').click(); await wait(400);")
         eq(s.js(f"return (await T.tabByUrl({wp},'ui.test','1')).active;"), True, "select tab")
-        eq(s.js(f"return (await T.native({wp})).every(t=>t[1]===-1);"), True, "never creates native groups")
+        s.until(f"(await chrome.tabGroups.query({{windowId:{wp}}})).some(g=>g.title==='New')", "edited Chrome group")
+        ui("$('#prefNative').click();")
+        s.until(f"(await T.native({wp})).every(t=>t[1]===-1)", "popup-only setting ungroups managed tabs")
+        eq(ui("return $('#groups .group-name').textContent;"), "New", "popup grouping remains enabled")
+        ui("$('#prefNative').click();")
+        s.until(f"(await chrome.tabGroups.query({{windowId:{wp}}})).some(g=>g.title==='New')", "Chrome groups restored")
         s.js(f"await chrome.windows.remove({wp});")
     s.check("popup: add, bulk edit (with errors), reorder, delete, toggle, reset", popup_ui)
     return w
@@ -581,11 +724,13 @@ def main() -> int:
                 eq(after.js("return chrome.storage.session.get('restartMarker');"), {}, "new session")
                 result = after.js("""
                     const w = await T.win([T.u('restart.test', 'new')]);
+                    const [tab] = await chrome.tabs.query({windowId:w});
+                    const group = await T.waitGroup(tab.id, 'Persist');
                     const v = await T.view(w);
                     return [v.domainMode, v.groups.map(g=>[g.name,g.color,g.collapsed,g.tabs.length]),
-                            (await T.native(w)).map(t=>t[1])];
+                            group.color];
                 """)
-                eq(result, [True, [["Persist", "green", False, 1]], [-1]])
+                eq(result, [True, [["Persist", "green", False, 1]], "green"])
                 logs.extend(reopened.console)
         suite.check("a full browser restart retains shared rules and discards window state", restart)
         print(f"e2e: {suite.passed} passed, {len(suite.failed)} failed")

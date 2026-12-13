@@ -1,9 +1,10 @@
-// Mado Tabs only builds a view. Chrome owns the tab strip and bookmarks.
-// The only write to a tab is activating one that the user selected.
+// Shared rules drive the popup and Chrome's tab strip independently.
 import { hashColor, normalizeColor, pickColor, sitePattern } from './lib/match.js';
+import { syncTabGroups } from './lib/native.js';
 import { DEFAULT_PREFS, emptyWindowState, planWindow, sanitizeRules, urlMark } from './lib/plan.js';
 
 const winKey = (id) => 'w:' + id;
+const nativeKey = (id) => 'native:' + id;
 const newId = () => crypto.randomUUID();
 const report = (e) => console.warn('[Mado Tabs]', e?.message || e);
 
@@ -23,6 +24,7 @@ async function profile() {
 
 function cleanPrefs(p = {}) {
   const out = {};
+  if ('nativeGroups' in p) out.nativeGroups = !!p.nativeGroups;
   if ('domainModeDefault' in p) out.domainModeDefault = !!p.domainModeDefault;
   if ('domainMinTabs' in p) out.domainMinTabs = Math.min(10, Math.max(1, Math.round(Number(p.domainMinTabs)) || 2));
   if ('domainGranularity' in p) out.domainGranularity = p.domainGranularity === 'host' ? 'host' : 'site';
@@ -126,6 +128,7 @@ async function run(msg) {
   if (before !== JSON.stringify(state)) {
     await chrome.storage.session.set({ [key]: state });
   }
+  if (['setDomainMode', 'detach', 'organize', 'reset'].includes(msg.type)) schedule(windowId);
   return { windowId, domainMode: state.domainMode, prefs, ...view };
 }
 
@@ -144,9 +147,65 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true;
 });
 
+// The popup may be closed. Keep ownership in session storage so it survives
+// worker suspension, but never put native IDs into the shared rules.
+async function syncWindow(windowId) {
+  const key = winKey(windowId);
+  const ids = nativeKey(windowId);
+  const [win, settings, stored] = await Promise.all([
+    chrome.windows.get(windowId).catch(() => null), profile(), chrome.storage.session.get([key, ids]),
+  ]);
+  if (win?.type !== 'normal' || (!settings.prefs.nativeGroups && !stored[ids])) return;
+  const state = stored[key] || emptyWindowState(settings.prefs);
+  if (!stored[key]) await chrome.storage.session.set({ [key]: state });
+  const bindings = stored[ids] || {};
+  const before = JSON.stringify(bindings);
+  try {
+    const done = await syncTabGroups({ windowId, ...settings, state, bindings });
+    if (!done) schedule(windowId);
+  } finally {
+    // Keep IDs from successful batches even if a later tab moved or closed.
+    if (JSON.stringify(bindings) !== before) {
+      if (Object.keys(bindings).length) await chrome.storage.session.set({ [ids]: bindings });
+      else await chrome.storage.session.remove(ids);
+    }
+  }
+}
+
+// Coalesce bursts without postponing a pending pass. Retries always use
+// a fresh window snapshot, never stale tab IDs from before a drag.
+const timers = new Map();
+function schedule(windowId, attempt = 0) {
+  if (!Number.isInteger(windowId) || windowId < 0 || timers.has(windowId)) return;
+  const timer = setTimeout(() => {
+    enqueue(async () => {
+      if (timers.get(windowId) !== timer) return;
+      timers.delete(windowId);
+      await syncWindow(windowId);
+    }).catch(e => {
+      if (attempt < 4) schedule(windowId, attempt + 1);
+      else report(e);
+    });
+  }, 60 * 2 ** attempt);
+  timers.set(windowId, timer);
+}
+
+function scheduleAll() {
+  chrome.windows.getAll({ windowTypes: ['normal'] }).then(windows => {
+    for (const win of windows) schedule(win.id);
+  }).catch(report);
+}
+
+chrome.runtime.onInstalled.addListener(scheduleAll);
+chrome.runtime.onStartup.addListener(scheduleAll);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && (changes.rules || changes.prefs)) scheduleAll();
+});
+
 // Keep per-window defaults stable even if a different window changes prefs.
 chrome.windows.onCreated.addListener((win) => {
   if (win.type !== 'normal') return;
+  schedule(win.id);
   enqueue(async () => {
     const key = winKey(win.id);
     if ((await chrome.storage.session.get(key))[key]) return;
@@ -155,7 +214,9 @@ chrome.windows.onCreated.addListener((win) => {
 });
 
 chrome.windows.onRemoved.addListener((id) => {
-  enqueue(() => chrome.storage.session.remove(winKey(id))).catch(report);
+  clearTimeout(timers.get(id));
+  timers.delete(id);
+  enqueue(() => chrome.storage.session.remove([winKey(id), nativeKey(id)])).catch(report);
 });
 
 // A local exception expires when the tab leaves, even if it comes back
@@ -169,13 +230,27 @@ function forgetTab(windowId, tabId) {
     await chrome.storage.session.set({ [key]: state });
   }).catch(report);
 }
-chrome.tabs.onDetached.addListener((id, info) => forgetTab(info.oldWindowId, id));
+chrome.tabs.onCreated.addListener(tab => schedule(tab.windowId));
+chrome.tabs.onAttached.addListener((id, info) => schedule(info.newWindowId));
+chrome.tabs.onDetached.addListener((id, info) => {
+  forgetTab(info.oldWindowId, id);
+  schedule(info.oldWindowId);
+});
 chrome.tabs.onRemoved.addListener((id, info) => {
-  if (!info.isWindowClosing) forgetTab(info.windowId, id);
+  if (info.isWindowClosing) return;
+  forgetTab(info.windowId, id);
+  schedule(info.windowId);
 });
 chrome.tabs.onUpdated.addListener((id, info, tab) => {
   if ('url' in info || info.pinned) forgetTab(tab.windowId, id);
+  if ('url' in info || 'status' in info || 'pinned' in info || 'groupId' in info || 'splitViewId' in info) {
+    schedule(tab.windowId);
+  }
 });
+chrome.tabs.onReplaced.addListener(id => {
+  chrome.tabs.get(id).then(tab => schedule(tab.windowId), () => {});
+});
+chrome.tabGroups.onRemoved.addListener(group => schedule(group.windowId));
 
 chrome.commands.onCommand.addListener((command, tab) => {
   const windowId = tab?.windowId;
