@@ -255,21 +255,21 @@ test('split tabs can appear in independent virtual groups', () => {
   const tabs = [tab(1,'https://a.test/', {splitViewId: 2}),tab(2,'https://b.test/', {splitViewId: 2})];
   const { groups } = plan(tabs,[rule('a','a.test'),rule('b','b.test')]);
   eq(groups.map(g=>g.name), ['a','b']);
-  eq([...nativeTargets(tabs, groups, {}, prefs)], [[1, null], [2, null]]);
+  eq([...nativeTargets(tabs, groups, new Set(), prefs)], [[1, null], [2, null]]);
   const together = plan(tabs, [rule('same','*')]).groups;
-  eq([...nativeTargets(tabs, together, {}, prefs)], [[1, 'rule:same'], [2, 'rule:same']]);
+  eq([...nativeTargets(tabs, together, new Set(), prefs)], [[1, 'rule:same'], [2, 'rule:same']]);
   tabs[0].groupId = 42;
-  eq([...nativeTargets(tabs, together, {}, prefs)], []);
+  eq([...nativeTargets(tabs, together, new Set(), prefs)], []);
 });
 
 test('Chrome site thresholds exclude protected tabs and popup-only mode releases only owned tabs', () => {
   const tabs = [tab(1, 'https://a.test/'), tab(2, 'https://a.test/b', {groupId: 42}),
     tab(3, 'https://a.test/c', {pinned: true})];
   const { groups } = plan(tabs);
-  eq([...nativeTargets(tabs, groups, {}, prefs)], [[1, null]]);
-  const bindings = {'site:a.test': 42};
-  eq([...nativeTargets(tabs, groups, bindings, prefs)], [[1, 'site:a.test'], [2, 'site:a.test']]);
-  eq([...nativeTargets(tabs, groups, bindings, {...prefs, nativeGroups: false})], [[1, null], [2, null]]);
+  eq([...nativeTargets(tabs, groups, new Set(), prefs)], [[1, null]]);
+  const owned = new Set([42]);
+  eq([...nativeTargets(tabs, groups, owned, prefs)], [[1, 'site:a.test'], [2, 'site:a.test']]);
+  eq([...nativeTargets(tabs, groups, owned, {...prefs, nativeGroups: false})], [[1, null], [2, null]]);
 });
 
 test('long URLs have a bounded manual move marker', () => {

@@ -1,10 +1,9 @@
 // Shared rules drive the popup and Chrome's tab strip independently.
 import { hashColor, normalizeColor, pickColor, sitePattern } from './lib/match.js';
-import { syncTabGroups } from './lib/native.js';
+import { forgetRemovedGroup, syncTabGroups } from './lib/native.js';
 import { DEFAULT_PREFS, emptyWindowState, planWindow, sanitizeRules, urlMark } from './lib/plan.js';
 
 const winKey = (id) => 'w:' + id;
-const nativeKey = (id) => 'native:' + id;
 const newId = () => crypto.randomUUID();
 const report = (e) => console.warn('[Mado Tabs]', e?.message || e);
 
@@ -151,25 +150,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 // worker suspension, but never put native IDs into the shared rules.
 async function syncWindow(windowId) {
   const key = winKey(windowId);
-  const ids = nativeKey(windowId);
   const [win, settings, stored] = await Promise.all([
-    chrome.windows.get(windowId).catch(() => null), profile(), chrome.storage.session.get([key, ids]),
+    chrome.windows.get(windowId).catch(() => null), profile(), chrome.storage.session.get(key),
   ]);
-  if (win?.type !== 'normal' || (!settings.prefs.nativeGroups && !stored[ids])) return;
+  if (win?.type !== 'normal') return;
   const state = stored[key] || emptyWindowState(settings.prefs);
   if (!stored[key]) await chrome.storage.session.set({ [key]: state });
-  const bindings = stored[ids] || {};
-  const before = JSON.stringify(bindings);
-  try {
-    const done = await syncTabGroups({ windowId, ...settings, state, bindings });
-    if (!done) schedule(windowId);
-  } finally {
-    // Keep IDs from successful batches even if a later tab moved or closed.
-    if (JSON.stringify(bindings) !== before) {
-      if (Object.keys(bindings).length) await chrome.storage.session.set({ [ids]: bindings });
-      else await chrome.storage.session.remove(ids);
-    }
-  }
+  const done = await syncTabGroups({ windowId, ...settings, state });
+  if (!done) schedule(windowId);
 }
 
 // Coalesce bursts without postponing a pending pass. Retries always use
@@ -216,7 +204,7 @@ chrome.windows.onCreated.addListener((win) => {
 chrome.windows.onRemoved.addListener((id) => {
   clearTimeout(timers.get(id));
   timers.delete(id);
-  enqueue(() => chrome.storage.session.remove([winKey(id), nativeKey(id)])).catch(report);
+  enqueue(() => chrome.storage.session.remove(winKey(id))).catch(report);
 });
 
 // A local exception expires when the tab leaves, even if it comes back
@@ -250,7 +238,11 @@ chrome.tabs.onUpdated.addListener((id, info, tab) => {
 chrome.tabs.onReplaced.addListener(id => {
   chrome.tabs.get(id).then(tab => schedule(tab.windowId), () => {});
 });
-chrome.tabGroups.onRemoved.addListener(group => schedule(group.windowId));
+chrome.tabGroups.onCreated.addListener(group => schedule(group.windowId));
+chrome.tabGroups.onRemoved.addListener(group => {
+  schedule(group.windowId);
+  enqueue(() => forgetRemovedGroup(group.id)).catch(report);
+});
 
 chrome.commands.onCommand.addListener((command, tab) => {
   const windowId = tab?.windowId;

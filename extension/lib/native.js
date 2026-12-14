@@ -1,21 +1,44 @@
-// Only a group ID we created in this window grants permission to edit it.
+// Only a group ID we created in this browser session grants permission to edit it.
 // Names and colors can also belong to unrelated, user-created groups.
 import { planWindow, tabUrl } from './plan.js';
+
+const nativeKey = id => 'native:' + id;
 
 async function localGroups(windowId) {
   const groups = await chrome.tabGroups.query({ windowId });
   return new Map(groups.filter(g => g.windowId === windowId && !g.shared).map(g => [g.id, g]));
 }
 
-function prune(bindings, groups) {
-  for (const [key, id] of Object.entries(bindings)) {
-    if (!groups.has(id)) delete bindings[key];
+// Chrome reports a cross-window move as removal followed by creation with
+// the same ID. The source window can even close during the move.
+export async function forgetRemovedGroup(id) {
+  const live = await chrome.tabGroups.get(id).catch(() => null);
+  if (!live || live.shared) await chrome.storage.session.remove(nativeKey(id));
+}
+
+async function rememberGroup(id, windowId, key) {
+  await chrome.storage.session.set({ [nativeKey(id)]: { windowId, key } });
+}
+
+async function localOwnership(windowId, groups) {
+  const stored = await chrome.storage.session.get([...groups.keys()].map(nativeKey));
+  const owned = new Set();
+  const bindings = {};
+  for (const id of groups.keys()) {
+    const owner = stored[nativeKey(id)];
+    if (!owner) continue;
+    owned.add(id);
+    // Both groups are editable, but keep the destination's original ID.
+    if (owner.windowId === windowId || bindings[owner.key] === undefined) bindings[owner.key] = id;
   }
+  for (const [key, id] of Object.entries(bindings)) {
+    if (stored[nativeKey(id)].windowId !== windowId) await rememberGroup(id, windowId, key);
+  }
+  return { owned, bindings };
 }
 
 // A missing entry protects the tab. A null entry removes it from our groups.
-export function nativeTargets(tabs, groups, bindings, prefs) {
-  const owned = new Set(Object.values(bindings));
+export function nativeTargets(tabs, groups, owned, prefs) {
   const targets = new Map();
   const splits = new Map();
   for (const tab of tabs) {
@@ -67,11 +90,13 @@ async function unchanged(windowId, batch, groups) {
   });
 }
 
-export async function syncTabGroups({ windowId, rules, prefs, state, bindings }) {
-  const [tabs, groups] = await Promise.all([chrome.tabs.query({ windowId }), localGroups(windowId)]);
-  prune(bindings, groups);
+export async function syncTabGroups({ windowId, rules, prefs, state }) {
+  const groups = await localGroups(windowId);
+  const { owned, bindings } = await localOwnership(windowId, groups);
+  if (!prefs.nativeGroups && !owned.size) return true;
+  const tabs = await chrome.tabs.query({ windowId });
   const view = planWindow({ windowId, tabs, rules, prefs, state });
-  const targets = nativeTargets(tabs, view.groups, bindings, prefs);
+  const targets = nativeTargets(tabs, view.groups, owned, prefs);
   const batches = new Map();
   for (const tab of tabs) {
     const key = targets.get(tab.id);
@@ -90,11 +115,11 @@ export async function syncTabGroups({ windowId, rules, prefs, state, bindings })
       await chrome.tabs.group({ groupId: bindings[key], tabIds });
     } else {
       bindings[key] = await chrome.tabs.group({ createProperties: { windowId }, tabIds });
+      await rememberGroup(bindings[key], windowId, key);
     }
   }
 
   const after = batches.size ? await localGroups(windowId) : groups;
-  prune(bindings, after);
   for (const { key, name, color } of view.groups) {
     const group = after.get(bindings[key]);
     if (!group || (group.title === name && group.color === color)) continue;

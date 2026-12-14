@@ -48,6 +48,8 @@ Click the Mado Tabs icon, open **Shared rules** (共通ルール), and click **A
 
 **Rules are shared across your Chrome profile. Each window has its own groups.** If you open three GitHub tabs in your work window and one in your research window, the Development group in your research window contains just that one tab.
 
+When you move one or more tabs between windows, they join the destination window’s existing Mado Tabs group for the same rule or site. This also works when you move a whole group. A matching name alone won’t merge groups.
+
 ### URL patterns
 
 | Match by | Pattern | Matches |

@@ -370,6 +370,8 @@ def run_scenarios(s: Suite):
     def move_and_activate():
         result = s.js("""
           const t = await T.tabByUrl(T.a,'alpha.test','a2');
+          const b1 = await T.tabByUrl(T.b,'alpha.test','b1');
+          const dest = await T.waitGroup(b1.id, 'Work');
           await chrome.tabs.move(t.id,{windowId:T.b,index:-1});
           let failures = 0;
           for (const type of ['activate','detach']) {
@@ -380,10 +382,75 @@ def run_scenarios(s: Suite):
           const a = await T.view(T.a), b = await T.view(T.b);
           const group = await T.waitGroup(t.id, 'Work');
           return [failures,(await chrome.tabs.get(t.id)).windowId === T.b,(await chrome.tabs.get(t.id)).active,
-                  a.rules[0].count,b.rules[0].count,group.windowId === T.b];
+                  a.rules[0].count,b.rules[0].count,group.windowId === T.b && group.id === dest.id];
         """)
         eq(result, [2,True,True,1,3,True])
-    s.check("a moved tab stays in B and clicks from a stale A view are rejected", move_and_activate)
+    s.check("a moved tab joins B's existing group and clicks from a stale A view are rejected", move_and_activate)
+
+    def move_multiple():
+        result = s.js("""
+          const a = await T.win(['a1','a2','a3'].map(p=>T.u('alpha.test',p)));
+          const b = await T.win([T.u('alpha.test','b1'),'about:blank']);
+          try {
+            const [[first], [second], [third]] = await T.native(a);
+            const [[existing]] = await T.native(b);
+            const src = await T.waitGroup(first, 'Work');
+            const dest = await T.waitGroup(existing, 'Work');
+            await chrome.tabs.move([second,third],{windowId:b,index:-1});
+            await T.until(async () => (await chrome.tabs.query({windowId:b,groupId:dest.id})).length===3,
+                          'both selected tabs in the original destination group');
+            return [(await T.group(first)).id===src.id, (await T.group(second)).id===dest.id,
+                    (await T.group(third)).id===dest.id, (await chrome.tabGroups.query({windowId:b})).length];
+          } finally { await chrome.windows.remove(a); await chrome.windows.remove(b); }
+        """)
+        eq(result, [True, True, True, 1])
+    s.check("multiple moved tabs join the existing rule group and leave the source intact", move_multiple)
+
+    def move_to_relocated_site():
+        result = s.js("""
+          const urls = ['one','two'].map(p=>T.u('relocated.test',p));
+          const a = await T.win(urls), b = await T.win(['about:blank']), c = await T.win(urls);
+          try {
+            const [[first], [second]] = await T.native(a);
+            const [[existing]] = await T.native(c);
+            await T.waitGroup(first, 'relocated');
+            const dest = await T.waitGroup(existing, 'relocated');
+            // Moving the only group closes C. B must still recognize that group
+            // when a single tab arrives from A.
+            await chrome.tabGroups.move(dest.id,{windowId:b,index:-1});
+            await T.until(async () => !(await chrome.windows.getAll()).some(w=>w.id===c), 'C closed');
+            await chrome.tabs.move(second,{windowId:b,index:-1});
+            await T.until(async () => (await T.group(second))?.id===dest.id, 'tab in relocated site group');
+            await T.waitGroup(first, null);
+            return [(await chrome.tabs.query({windowId:b,groupId:dest.id})).length,
+                    (await chrome.tabGroups.query({windowId:b})).length];
+          } finally {
+            await chrome.windows.remove(a);
+            await chrome.windows.remove(b);
+            await chrome.windows.remove(c).catch(()=>{});
+          }
+        """)
+        eq(result, [3, 1])
+    s.check("a single tab joins a relocated site group after its original window closed", move_to_relocated_site)
+
+    def move_with_group():
+        result = s.js("""
+          const a = await T.win([T.u('alpha.test','a1'),T.u('alpha.test','a2'),'about:blank']);
+          const b = await T.win([T.u('alpha.test','b1'),'about:blank']);
+          try {
+            const [[first], [second]] = await T.native(a);
+            const [[existing]] = await T.native(b);
+            const src = await T.waitGroup(first, 'Work');
+            const dest = await T.waitGroup(existing, 'Work');
+            await chrome.tabGroups.move(src.id,{windowId:b,index:0});
+            await T.until(async () => (await chrome.tabs.query({windowId:b,groupId:dest.id})).length===3,
+                          'tabs that kept their group ID to join the existing group');
+            return [(await T.group(first)).id===dest.id, (await T.group(second)).id===dest.id,
+                    (await chrome.tabGroups.query({windowId:b})).length];
+          } finally { await chrome.windows.remove(a); await chrome.windows.remove(b); }
+        """)
+        eq(result, [True, True, 1])
+    s.check("tabs arriving with a managed group ID merge into the destination rule group", move_with_group)
 
     def preserve_native_group():
         result = s.js("""
@@ -442,8 +509,12 @@ def run_scenarios(s: Suite):
     s.check("persistent storage contains rules and settings only, session holds window state, no sync", storage)
 
     def closing():
-        s.js("await chrome.windows.remove(T.b);")
-        s.until("Object.keys(await chrome.storage.session.get(['w:'+T.b,'native:'+T.b])).length === 0","B state removed")
+        s.js("""
+          const groups = await chrome.tabGroups.query({windowId:T.b});
+          T.bKeys = ['w:'+T.b, ...groups.map(g=>'native:'+g.id)];
+          await chrome.windows.remove(T.b);
+        """)
+        s.until("Object.keys(await chrome.storage.session.get(T.bKeys)).length === 0","B state removed")
         eq(s.js("return (await T.view(T.a)).rules.length;"),2)
     s.check("closing a window drops its state but preserves the shared rules", closing)
 
