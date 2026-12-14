@@ -3,7 +3,7 @@
 // `node tests/unit.mjs` works too.
 
 import * as M from '../extension/lib/match.js';
-import { nativeTargets } from '../extension/lib/native.js';
+import { matchingGroups, nativeTargets } from '../extension/lib/native.js';
 import * as P from '../extension/lib/plan.js';
 
 const log = typeof print === 'function' ? print : console.log; // eslint-disable-line no-undef
@@ -175,8 +175,7 @@ const plan = (tabs, rules = [], state = {}, options = {}) => P.planWindow({
 const ids = (tabs) => tabs.map((t) => t.id);
 
 test('window state contains no shared rule list', () => {
-  eq(P.emptyWindowState(), { domainMode: true, collapsed: [], detached: {} });
-  eq(P.emptyWindowState({domainModeDefault: false}).domainMode, false);
+  eq(P.emptyWindowState(), { collapsed: [], detached: {} });
 });
 
 test('foreign tabs never enter groups, suggestions, loose tabs or counts', () => {
@@ -191,13 +190,13 @@ test('foreign tabs never enter groups, suggestions, loose tabs or counts', () =>
   eq(plan(tabs).sites.map((s)=>s.count), [1]);
 });
 
-test('site threshold and domain mode are applied within the window', () => {
+test('only explicit rules create groups, even with legacy settings and repeated hosts', () => {
   const tabs = [tab(1, 'https://alpha.test/'), tab(2, 'https://docs.alpha.test/'), tab(3, 'https://x.test/')];
-  eq(plan(tabs).groups.map((g) => g.key), ['site:alpha.test']);
-  eq(plan(tabs, [], {domainMode:false}).groups, []);
-  eq(plan(tabs, [], {}, {domainMinTabs:3}).groups, []);
-  eq(plan(tabs, [], {}, {domainGranularity:'host'}).groups, []);
-  eq(plan(tabs, [rule('x', 'x.test')], {domainMode:false}).groups.map(g=>g.name), ['x']);
+  const view = plan(tabs, [rule('x', 'x.test')], {domainMode:true}, {domainMinTabs:1,domainGranularity:'host'});
+  eq(view.groups.map(g=>g.name), ['x']);
+  eq(ids(view.ungrouped), [1,2]);
+  eq(view.sites.map(s=>[s.key,s.count]), [['alpha.test',2]]);
+  eq(plan(tabs, [rule('dev','site:alpha.test')]).groups.map(g=>ids(g.tabs)), [[1,2]]);
 });
 
 test('first matching rule wins, including pending navigations', () => {
@@ -262,14 +261,37 @@ test('split tabs can appear in independent virtual groups', () => {
   eq([...nativeTargets(tabs, together, new Set(), prefs)], []);
 });
 
-test('Chrome site thresholds exclude protected tabs and popup-only mode releases only owned tabs', () => {
+test('Chrome groups exclude protected tabs and popup-only mode releases only owned tabs', () => {
   const tabs = [tab(1, 'https://a.test/'), tab(2, 'https://a.test/b', {groupId: 42}),
     tab(3, 'https://a.test/c', {pinned: true})];
-  const { groups } = plan(tabs);
-  eq([...nativeTargets(tabs, groups, new Set(), prefs)], [[1, null]]);
+  const { groups } = plan(tabs, [rule('dev','site:a.test')]);
+  eq([...nativeTargets(tabs, groups, new Set(), prefs)], [[1, 'rule:dev']]);
   const owned = new Set([42]);
-  eq([...nativeTargets(tabs, groups, owned, prefs)], [[1, 'site:a.test'], [2, 'site:a.test']]);
+  eq([...nativeTargets(tabs, groups, owned, prefs)], [[1, 'rule:dev'], [2, 'rule:dev']]);
   eq([...nativeTargets(tabs, groups, owned, {...prefs, nativeGroups: false})], [[1, null], [2, null]]);
+});
+
+test('an untracked group needs the exact name, color and rule for every member', () => {
+  const rules = [rule('a','a.test','paperpile','yellow'), rule('b','b.test','paperpile','yellow')];
+  const tabs = [
+    tab(1,'https://a.test/', {groupId:11}), tab(2,'https://a.test/2', {groupId:11}),
+    tab(3,'https://b.test/', {groupId:12}),
+    tab(4,'https://a.test/', {groupId:13}), tab(5,'https://b.test/', {groupId:13}),
+    tab(6,'https://a.test/', {groupId:14}), tab(7,'https://other.test/', {groupId:14}),
+    tab(8,'https://a.test/', {groupId:15}), tab(9,'https://a.test/', {groupId:16}),
+    tab(10,'https://a.test/', {groupId:17}),
+  ];
+  const native = new Map(tabs.map(t => [t.groupId, {title:'paperpile',color:'yellow'}]));
+  native.get(15).title = 'Other';
+  native.get(16).color = 'green';
+  native.get(17).shared = true;
+  const { groups } = plan(tabs, rules);
+  eq([...matchingGroups(tabs, native, groups, new Set(), prefs)], [
+    [11, {key:'rule:a', size:2}], [12, {key:'rule:b', size:1}],
+  ]);
+  eq(matchingGroups(tabs, native, groups, new Set(), {...prefs, nativeGroups:false}).size, 0);
+  const detached = plan(tabs, rules, {detached:{2:P.urlMark(tabs[1])}});
+  eq(matchingGroups(tabs, native, detached.groups, new Set(), prefs).has(11), false);
 });
 
 test('long URLs have a bounded manual move marker', () => {

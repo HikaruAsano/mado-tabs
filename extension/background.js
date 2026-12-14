@@ -1,5 +1,5 @@
 // Shared rules drive the popup and Chrome's tab strip independently.
-import { hashColor, normalizeColor, pickColor, sitePattern } from './lib/match.js';
+import { hashColor, normalizeColor, pickColor } from './lib/match.js';
 import { forgetRemovedGroup, syncTabGroups } from './lib/native.js';
 import { DEFAULT_PREFS, emptyWindowState, planWindow, sanitizeRules, urlMark } from './lib/plan.js';
 
@@ -18,15 +18,12 @@ function enqueue(task) {
 
 async function profile() {
   const { prefs, rules = [] } = await chrome.storage.local.get(['prefs', 'rules']);
-  return { prefs: { ...DEFAULT_PREFS, ...prefs }, rules };
+  return { prefs: { ...DEFAULT_PREFS, ...cleanPrefs(prefs) }, rules };
 }
 
 function cleanPrefs(p = {}) {
   const out = {};
   if ('nativeGroups' in p) out.nativeGroups = !!p.nativeGroups;
-  if ('domainModeDefault' in p) out.domainModeDefault = !!p.domainModeDefault;
-  if ('domainMinTabs' in p) out.domainMinTabs = Math.min(10, Math.max(1, Math.round(Number(p.domainMinTabs)) || 2));
-  if ('domainGranularity' in p) out.domainGranularity = p.domainGranularity === 'host' ? 'host' : 'site';
   if ('showCount' in p) out.showCount = !!p.showCount;
   if ('autoLayout' in p) out.autoLayout = !!p.autoLayout;
   return out;
@@ -60,7 +57,7 @@ async function run(msg) {
   ]);
   let { prefs, rules } = settings;
   const before = JSON.stringify(stored[key]);
-  let state = stored[key] || emptyWindowState(prefs);
+  let state = stored[key] || emptyWindowState();
   const plan = () => planWindow({ windowId, tabs, rules, prefs, state });
 
   switch (msg.type) {
@@ -79,7 +76,7 @@ async function run(msg) {
       if (!site) throw new Error('サイト一覧が変わりました。もう一度お試しください。');
       rules.push({
         id: newId(), name: site.label, color: hashColor(site.key),
-        patterns: sitePattern(site.key, prefs.domainGranularity),
+        patterns: 'site:' + site.key,
       });
       await chrome.storage.local.set({ rules });
       break;
@@ -87,9 +84,6 @@ async function run(msg) {
     case 'setPrefs':
       prefs = { ...prefs, ...cleanPrefs(msg.prefs) };
       await chrome.storage.local.set({ prefs });
-      break;
-    case 'setDomainMode':
-      state.domainMode = !!msg.on;
       break;
     case 'collapse': {
       const groups = plan().groups;
@@ -113,7 +107,7 @@ async function run(msg) {
       state.detached = {};
       break;
     case 'reset':
-      state = emptyWindowState(prefs);
+      state = emptyWindowState();
       break;
     default:
       throw new Error('不明な操作です');
@@ -127,8 +121,8 @@ async function run(msg) {
   if (before !== JSON.stringify(state)) {
     await chrome.storage.session.set({ [key]: state });
   }
-  if (['setDomainMode', 'detach', 'organize', 'reset'].includes(msg.type)) schedule(windowId);
-  return { windowId, domainMode: state.domainMode, prefs, ...view };
+  if (['detach', 'organize', 'reset'].includes(msg.type)) schedule(windowId);
+  return { windowId, prefs, ...view };
 }
 
 const handle = (msg) => enqueue(() => run(msg));
@@ -154,7 +148,7 @@ async function syncWindow(windowId) {
     chrome.windows.get(windowId).catch(() => null), profile(), chrome.storage.session.get(key),
   ]);
   if (win?.type !== 'normal') return;
-  const state = stored[key] || emptyWindowState(settings.prefs);
+  const state = stored[key] || emptyWindowState();
   if (!stored[key]) await chrome.storage.session.set({ [key]: state });
   const done = await syncTabGroups({ windowId, ...settings, state });
   if (!done) schedule(windowId);
@@ -190,15 +184,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes.rules || changes.prefs)) scheduleAll();
 });
 
-// Keep per-window defaults stable even if a different window changes prefs.
-chrome.windows.onCreated.addListener((win) => {
-  if (win.type !== 'normal') return;
-  schedule(win.id);
-  enqueue(async () => {
-    const key = winKey(win.id);
-    if ((await chrome.storage.session.get(key))[key]) return;
-    await chrome.storage.session.set({ [key]: emptyWindowState((await profile()).prefs) });
-  }).catch(report);
+chrome.windows.onCreated.addListener(win => {
+  if (win.type === 'normal') schedule(win.id);
 });
 
 chrome.windows.onRemoved.addListener((id) => {
@@ -239,6 +226,7 @@ chrome.tabs.onReplaced.addListener(id => {
   chrome.tabs.get(id).then(tab => schedule(tab.windowId), () => {});
 });
 chrome.tabGroups.onCreated.addListener(group => schedule(group.windowId));
+chrome.tabGroups.onUpdated.addListener(group => schedule(group.windowId));
 chrome.tabGroups.onRemoved.addListener(group => {
   schedule(group.windowId);
   enqueue(() => forgetRemovedGroup(group.id)).catch(report);

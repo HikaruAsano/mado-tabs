@@ -78,8 +78,6 @@ section { border-top: 1px solid var(--line); padding: 10px 0 6px; }
 
 .toggle { display: flex; gap: 8px; align-items: flex-start; margin: 2px 0 10px; cursor: pointer; }
 .toggle input { margin: 2px 0 0; }
-.field { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 2px 0 10px; }
-.field input { width: 56px; }
 
 input, textarea {
   font: inherit;

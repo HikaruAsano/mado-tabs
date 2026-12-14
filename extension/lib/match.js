@@ -30,11 +30,6 @@ export function splitPatterns(text) {
   return String(text ?? '').split(/\s+/).filter(Boolean);
 }
 
-// Generated patterns retain their matching mode across popup edits and copies.
-export function sitePattern(key, granularity) {
-  return (granularity === 'host' ? 'host:' : 'site:') + key;
-}
-
 // An unanchored wildcard pattern matches exactly when its nonempty literal
 // parts occur in order. The search only moves forward, without backtracking.
 function matchesParts(text, parts) {

@@ -1,18 +1,15 @@
 // Classify one window's current tabs. No native group IDs,
 // window references or browsing data are ever attached to a shared rule.
-import { compileRules, findRule, hashColor, isNeutralUrl, siteOf } from './match.js';
+import { compileRules, findRule, isNeutralUrl, siteOf } from './match.js';
 
 export const DEFAULT_PREFS = {
   nativeGroups: true,
-  domainModeDefault: true,
-  domainMinTabs: 2,
-  domainGranularity: 'site',
   showCount: true,
   autoLayout: false,
 };
 
-export function emptyWindowState(prefs = DEFAULT_PREFS) {
-  return { domainMode: prefs.domainModeDefault, collapsed: [], detached: {} };
+export function emptyWindowState() {
+  return { collapsed: [], detached: {} };
 }
 
 // A navigation can redirect or be cancelled. Only use the pending URL
@@ -53,39 +50,31 @@ export function planWindow({ windowId, tabs, rules, state, prefs }) {
       continue;
     }
     const rule = findRule(url, compiled);
-    const site = rule ? null : siteOf(url, prefs.domainGranularity);
+    const site = rule ? null : siteOf(url);
     if (site) {
       const entry = sites.get(site.key) || { ...site, count: 0 };
       entry.count++;
       sites.set(site.key, entry);
     }
-    if (detached || (!rule && !(site && state.domainMode))) {
+    if (detached || !rule) {
       loose.push(item);
       continue;
     }
-    const key = rule ? 'rule:' + rule.id : 'site:' + site.key;
+    const key = 'rule:' + rule.id;
     if (!groups.has(key)) {
       groups.set(key, {
-        key, name: rule ? rule.name || '名前なし' : site.label,
-        color: rule ? rule.color : hashColor(site.key),
+        key, name: rule.name || '名前なし', color: rule.color,
         collapsed: collapsed.has(key), tabs: [],
       });
     }
     groups.get(key).tabs.push(item);
-    if (rule) counts.set(rule.id, (counts.get(rule.id) || 0) + 1);
+    counts.set(rule.id, (counts.get(rule.id) || 0) + 1);
   }
 
-  // Only tabs in this window count towards the site threshold.
-  for (const [key, group] of groups) {
-    if (key.startsWith('site:') && group.tabs.length < prefs.domainMinTabs) {
-      loose.push(...group.tabs);
-      groups.delete(key);
-    }
-  }
   const ordered = [...groups.values()];
   if (prefs.autoLayout) {
     const rank = new Map(rules.map((r, i) => ['rule:' + r.id, i]));
-    ordered.sort((a, b) => (rank.get(a.key) ?? rules.length) - (rank.get(b.key) ?? rules.length));
+    ordered.sort((a, b) => rank.get(a.key) - rank.get(b.key));
   }
   return {
     groups: ordered,

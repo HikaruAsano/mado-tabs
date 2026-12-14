@@ -237,40 +237,18 @@ def run_scenarios(s: Suite):
         w["B"] = s.js("return await T.win([T.u('alpha.test','b1'),T.u('alpha.test','b2'),T.u('other.test','b')]);")
         s.js(f"T.a={w['A']}; T.b={w['B']};")
         s.until("![...(await chrome.tabs.query({windowId:T.a})), ...(await chrome.tabs.query({windowId:T.b}))].some(t=>t.pendingUrl)", "pages loaded")
-        eq(s.js("return (await T.view(T.a)).groups.map(g=>[g.name,g.tabs.length])"), [["alpha", 2]])
-        eq(s.js("return (await T.view(T.b)).groups[0].tabs.every(t=>t.title.includes('/b'))"), True)
-        eq(s.js("""
-          const groups = [];
-          for (const windowId of [T.a, T.b]) {
-            const [first, second, third] = await T.native(windowId);
-            const g = await T.waitGroup(first[0], 'alpha');
-            if (g.windowId !== windowId || (await T.group(second[0]))?.id !== g.id || await T.group(third[0])) return false;
-            groups.push(g.id);
-          }
-          return groups[0] !== groups[1];
-        """), True)
         eq(s.js("return chrome.runtime.getManifest().permissions;"), ["tabs", "tabGroups", "storage"])
-    s.check("site groups appear in Chrome and the popup separately for each window", setup)
-
-    def local_domain_mode():
-        s.js("await T.handle({type:'setDomainMode',windowId:T.a,on:false});")
-        s.until("(await chrome.tabGroups.query({windowId:T.a})).length === 0", "site group removed in A")
-        eq(s.js("return (await chrome.tabGroups.query({windowId:T.b})).map(g=>g.title);"), ["alpha"])
-        eq(s.js("return [(await T.view(T.a)).groups.length,(await T.view(T.b)).groups.length];"), [0, 1])
-    s.check("automatic site grouping is window-local", local_domain_mode)
-
-    def new_window_defaults():
-        result = s.js("""
-          const setDefault = domainModeDefault => T.handle({type:'setPrefs',windowId:T.a,prefs:{domainModeDefault}});
-          await setDefault(false);
-          const c = await T.win([T.u('fresh.test','1'), T.u('fresh.test','2')]);
-          try {
-            await setDefault(true);
-            return [(await T.view(T.b)).domainMode,(await T.view(c)).domainMode,(await T.view(c)).groups.length];
-          } finally { await chrome.windows.remove(c); }
-        """)
-        eq(result, [True, False, 0])
-    s.check("changing defaults affects only windows created with those defaults", new_window_defaults)
+        eq(s.js("""
+          await chrome.storage.local.set({prefs:{domainModeDefault:true,domainMinTabs:1,domainGranularity:'host'}});
+          await T.sleep(300);
+          const result = [];
+          for (const windowId of [T.a,T.b]) {
+            const v = await T.handle({type:'organize',windowId});
+            result.push([v.groups.length,v.ungrouped.length,(await chrome.tabGroups.query({windowId})).length]);
+          }
+          return result;
+        """), [[0,3,0],[0,3,0]])
+    s.check("even with legacy site settings, repeated sites stay ungrouped without rules", setup)
 
     def shared_rules():
         result = s.js("""
@@ -406,22 +384,22 @@ def run_scenarios(s: Suite):
         eq(result, [True, True, True, 1])
     s.check("multiple moved tabs join the existing rule group and leave the source intact", move_multiple)
 
-    def move_to_relocated_site():
+    def move_to_relocated_group():
         result = s.js("""
-          const urls = ['one','two'].map(p=>T.u('relocated.test',p));
+          const urls = ['one','two'].map(p=>T.u('alpha.test',p));
           const a = await T.win(urls), b = await T.win(['about:blank']), c = await T.win(urls);
           try {
             const [[first], [second]] = await T.native(a);
             const [[existing]] = await T.native(c);
-            await T.waitGroup(first, 'relocated');
-            const dest = await T.waitGroup(existing, 'relocated');
+            await T.waitGroup(first, 'Work');
+            const dest = await T.waitGroup(existing, 'Work');
             // Moving the only group closes C. B must still recognize that group
             // when a single tab arrives from A.
             await chrome.tabGroups.move(dest.id,{windowId:b,index:-1});
             await T.until(async () => !(await chrome.windows.getAll()).some(w=>w.id===c), 'C closed');
             await chrome.tabs.move(second,{windowId:b,index:-1});
-            await T.until(async () => (await T.group(second))?.id===dest.id, 'tab in relocated site group');
-            await T.waitGroup(first, null);
+            await T.until(async () => (await T.group(second))?.id===dest.id, 'tab in relocated rule group');
+            await T.waitGroup(first, 'Work');
             return [(await chrome.tabs.query({windowId:b,groupId:dest.id})).length,
                     (await chrome.tabGroups.query({windowId:b})).length];
           } finally {
@@ -431,7 +409,7 @@ def run_scenarios(s: Suite):
           }
         """)
         eq(result, [3, 1])
-    s.check("a single tab joins a relocated site group after its original window closed", move_to_relocated_site)
+    s.check("a single tab joins a relocated rule group after its original window closed", move_to_relocated_group)
 
     def move_with_group():
         result = s.js("""
@@ -451,6 +429,47 @@ def run_scenarios(s: Suite):
         """)
         eq(result, [True, True, 1])
     s.check("tabs arriving with a managed group ID merge into the destination rule group", move_with_group)
+
+    def recover_paperpile():
+        result = s.js("""
+          const previous = (await T.view(T.a)).rules;
+          const rule = {name:'paperpile', patterns:'site:paperpile.test', color:'yellow'};
+          const set = rules => T.handle({type:'setRules',windowId:T.a,rules});
+          await set([...previous,rule]);
+          const a = await T.win([T.u('paperpile.test','1'),'about:blank']);
+          const b = await T.win(['2','3','4'].map(p=>T.u('paperpile.test',p)));
+          try {
+            const [[incoming]] = await T.native(a);
+            const [[existing]] = await T.native(b);
+            await T.waitGroup(incoming, rule.name);
+            const dest = await T.waitGroup(existing, rule.name);
+            // Reloading the extension drops the native ID but leaves the group open.
+            await chrome.storage.session.remove('native:'+dest.id);
+            await chrome.tabs.move(incoming, {windowId:b,index:0});
+            await T.until(async () => (await T.group(incoming))?.id===dest.id, 'move into restored paperpile');
+            const tabs = await T.native(b);
+            return [tabs.length,tabs.every(t=>t[1]===dest.id),(await chrome.tabGroups.query({windowId:b})).length];
+          } finally { await chrome.windows.remove(a); await chrome.windows.remove(b); await set(previous); }
+        """)
+        eq(result, [4, True, 1])
+    s.check("a single tab joins a yellow paperpile group after its session record is lost", recover_paperpile)
+
+    def merge_existing_duplicates():
+        result = s.js("""
+          const windowId = await T.win(['1','2','3','4'].map(p=>T.u('alpha.test',p)));
+          try {
+            const [[one],[two]] = await T.native(windowId);
+            const original = await T.waitGroup(two,'Work');
+            await chrome.storage.session.remove('native:'+original.id);
+            const other = await chrome.tabs.group({tabIds:[one],createProperties:{windowId}});
+            await chrome.tabGroups.update(other,{title:original.title,color:original.color});
+            await T.until(async () => (await T.group(one))?.id===original.id, 'repair 1 + 3 rule groups');
+            return [(await chrome.tabs.query({windowId,groupId:original.id})).length,
+                    (await chrome.tabGroups.query({windowId})).length];
+          } finally { await chrome.windows.remove(windowId); }
+        """)
+        eq(result, [4, 1])
+    s.check("two untracked rule groups merge automatically, retaining the larger group", merge_existing_duplicates)
 
     def preserve_native_group():
         result = s.js("""
@@ -479,12 +498,12 @@ def run_scenarios(s: Suite):
           const previous=(await T.view(T.a)).rules;
           const saves=await Promise.allSettled([T.a,T.b].map(windowId=>
             T.handle({type:'setRules',windowId,previous,rules:[{name:String(windowId),patterns:'alpha.test'}]})));
-          await Promise.all([{domainMinTabs:3},{showCount:false}].map(prefs=>T.handle({type:'setPrefs',windowId:T.a,prefs})));
+          await Promise.all([{autoLayout:false},{showCount:false}].map(prefs=>T.handle({type:'setPrefs',windowId:T.a,prefs})));
           const view = await T.view(T.b);
-          await T.handle({type:'setPrefs',windowId:T.b,prefs:{domainMinTabs:2,showCount:true,autoLayout:false}});
-          return [saves.map(r=>r.status),view.prefs.domainMinTabs,view.prefs.showCount,view.rules[0].name===String(T.a)];
+          await T.handle({type:'setPrefs',windowId:T.b,prefs:{showCount:true,autoLayout:false}});
+          return [saves.map(r=>r.status),view.prefs.autoLayout,view.prefs.showCount,view.rules[0].name===String(T.a)];
         """)
-        eq(result,[["fulfilled","rejected"],3,False,True])
+        eq(result,[["fulfilled","rejected"],False,False,True])
     s.check("concurrent prefs merge and stale rule edits cannot overwrite the winner", concurrent_changes)
 
     def site_rules():
@@ -505,7 +524,7 @@ def run_scenarios(s: Suite):
           return [Object.keys(local).sort(), Object.keys(local.rules[0]).sort(),Object.keys(st).sort(),
                   await chrome.storage.sync.get(null)];
         """)
-        eq(result,[["prefs","rules"],["color","id","name","patterns"],["collapsed","detached","domainMode"],{}])
+        eq(result,[["prefs","rules"],["color","id","name","patterns"],["collapsed","detached"],{}])
     s.check("persistent storage contains rules and settings only, session holds window state, no sync", storage)
 
     def closing():
@@ -599,7 +618,6 @@ def run_scenarios(s: Suite):
     def popup_ui():
         s.js("await T.handle({type:'setRules',windowId:T.a,rules:[]});")
         wp = s.js("return await T.win([T.u('ui.test','1'), T.u('ui.test','2'), T.u('zeta.test','1')]);")
-        s.js(f"await T.handle({{type:'setDomainMode', windowId:{wp}, on:false}});")
         s.js(f"await chrome.tabs.create({{windowId:{wp}, url: chrome.runtime.getURL('popup/popup.html')}}); await T.sleep(800);")
         page = next(t for t in s.cdp.send("Target.getTargets")["targetInfos"]
                     if t["type"] == "page" and t["url"].endswith("/popup/popup.html"))
@@ -649,13 +667,17 @@ def run_scenarios(s: Suite):
             $('#bulkApply').click();
             await wait(800);""")
         eq(rules(), [["開発, 仕事", "ui.test/a,b", "red"]], "commas survive a popup round trip")
-        ui("$('#showGroups').click(); await wait(200); $('#domainMode').click(); await wait(500);")
-        eq(s.js(f"return (await T.view({wp})).domainMode;"), True, "domain toggle")
-        eq(ui("return $('#groups .group-name').textContent"), "ui", "local site group")
+        eq(ui("return document.querySelectorAll('#domainMode,#prefDomainDefault,#prefHost,#prefMinTabs').length"), 0)
+        eq(ui("return $('#groups').children.length"), 0, "no fallback group for two ui.test tabs")
+        s.until(f"(await T.native({wp})).every(t=>t[1]===-1)", "editing a rule leaves unmatched tabs loose")
+        ui("$('#sites .chip').click(); await wait(500); $('#showGroups').click(); await wait(200);")
+        eq(ui("return $('#groups .group-name').textContent"), "ui", "explicitly added site rule")
+        before_reset = rules()
+        eq(before_reset[1][1], "site:ui.test")
         ui("$('#groups .group-header').click(); await wait(350);")
         eq(ui("return $('#groups .group-header').getAttribute('aria-expanded')"), "false", "collapse")
         ui("$('#reset').click(); await wait(350);")
-        eq(rules(), [["開発, 仕事", "ui.test/a,b", "red"]], "reset leaves rules intact")
+        eq(rules(), before_reset, "reset leaves rules intact")
         eq(ui("return $('#groups .group-header').getAttribute('aria-expanded')"), "true", "reset expands")
         s.js("await T.handle({type:'setRules',windowId:T.a,rules:[{name:'Live',patterns:'ui.test'}]});")
         eq(ui("await wait(500); return $('#groups .group-name').textContent;"), "Live", "other popup refresh")
@@ -679,13 +701,12 @@ def run_scenarios(s: Suite):
         ui("$('#prefNative').click();")
         s.until(f"(await chrome.tabGroups.query({{windowId:{wp}}})).some(g=>g.title==='New')", "Chrome groups restored")
         s.js(f"await chrome.windows.remove({wp});")
-    s.check("popup: add, bulk edit (with errors), reorder, delete, toggle, reset", popup_ui)
+    s.check("popup: add, bulk edit (with errors), reorder, delete, add a suggested rule, reset", popup_ui)
     return w
 
 
 def screenshot_popup(cdp: CDP, s: Suite, window_id: int, out: Path):
     s.js(f"""
-        await T.handle({{type:'setDomainMode', windowId:{window_id}, on:true}});
         await T.handle({{type:'setRules', windowId:{window_id}, rules:[
           {{name:'開発', patterns:'github.test stackoverflow.test', color:'blue'}},
           {{name:'資料', patterns:'docs.example.test/spreadsheets', color:'yellow'}}]}});
@@ -782,7 +803,6 @@ def main() -> int:
             suite.js("""
                 await T.handle({type:'setRules',windowId:T.a,rules:[
                   {name:'Persist',patterns:'site:restart.test',color:'green'}]});
-                await T.handle({type:'setDomainMode',windowId:T.a,on:false});
                 await chrome.storage.session.set({restartMarker:true});
             """)
             profile_data = suite.js("return chrome.storage.local.get(null);")
@@ -798,10 +818,10 @@ def main() -> int:
                     const [tab] = await chrome.tabs.query({windowId:w});
                     const group = await T.waitGroup(tab.id, 'Persist');
                     const v = await T.view(w);
-                    return [v.domainMode, v.groups.map(g=>[g.name,g.color,g.collapsed,g.tabs.length]),
+                    return [v.groups.map(g=>[g.name,g.color,g.collapsed,g.tabs.length]),
                             group.color];
                 """)
-                eq(result, [True, [["Persist", "green", False, 1]], "green"])
+                eq(result, [[["Persist", "green", False, 1]], "green"])
                 logs.extend(reopened.console)
         suite.check("a full browser restart retains shared rules and discards window state", restart)
         print(f"e2e: {suite.passed} passed, {len(suite.failed)} failed")

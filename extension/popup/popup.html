@@ -11,7 +11,7 @@
     <img src="../icons/icon32.png" width="24" height="24" alt="">
     <div>
       <h1>Mado Tabs</h1>
-      <p class="sub">現在の URL でタブを自動分類します。</p>
+      <p class="sub">共通ルールに一致するタブをまとめます。</p>
     </div>
   </header>
 
@@ -29,13 +29,9 @@
     <div id="loose"></div>
     <p id="noTabs" class="empty" hidden>表示するタブがありません。</p>
     <section>
-      <label class="toggle">
-        <input type="checkbox" id="domainMode">
-        <span>この窓でルールにないタブをサイトごとにまとめる</span>
-      </label>
       <div class="actions">
         <button id="organize" type="button" title="外したタブも含めてまとめ直します">今すぐ整理</button>
-        <button id="reset" type="button" title="この窓の折りたたみ、除外、サイト別整理の設定を初期化します。共通ルールは残ります。">表示をリセット</button>
+        <button id="reset" type="button" title="この窓のグループを展開し、除外を解除します。共通ルールは残ります。">表示をリセット</button>
       </div>
     </section>
   </main>
@@ -73,12 +69,9 @@
     <summary>設定</summary>
     <label class="toggle"><input type="checkbox" id="prefNative"><span>Chrome のタブバーにもグループを作る</span></label>
     <p class="note">オフにすると、全ウィンドウで Mado Tabs が管理中のタブグループを解除します。タブは閉じません。</p>
-    <label class="toggle"><input type="checkbox" id="prefDomainDefault"><span>新しいウィンドウでもサイトごとにまとめる</span></label>
-    <label class="field"><span>サイトのグループを作るタブ数</span><input type="number" id="prefMinTabs" min="1" max="10"></label>
-    <label class="toggle"><input type="checkbox" id="prefHost"><span>サブドメインを別のサイトとして扱う</span></label>
     <label class="toggle"><input type="checkbox" id="prefCount"><span>グループにタブ数を表示</span></label>
     <label class="toggle"><input type="checkbox" id="prefLayout"><span>ルール順にグループを上から並べる</span></label>
-    <p class="note">共通ルールと設定はこの端末に保存します。手動で作ったグループは変更しません。</p>
+    <p class="note">共通ルールと設定はこの端末に保存します。名前・色がルールと一致し、全タブがそのルールに該当するグループは、手動で作ったものも統合対象です。</p>
     <p class="note" id="shortcuts"></p>
   </details>
 

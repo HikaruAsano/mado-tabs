@@ -115,7 +115,6 @@ async function flush() {
 // ----------------------------------------------------------------- render
 
 function render({ rulesToo = true } = {}) {
-  $('domainMode').checked = !!view.domainMode;
   renderGroups();
   if (rulesToo) renderRules();
   else updateCounts();
@@ -324,9 +323,6 @@ function observeWindow() {
 function renderPrefs() {
   const p = view.prefs;
   $('prefNative').checked = p.nativeGroups;
-  $('prefDomainDefault').checked = !!p.domainModeDefault;
-  if (document.activeElement !== $('prefMinTabs')) $('prefMinTabs').value = p.domainMinTabs;
-  $('prefHost').checked = p.domainGranularity === 'host';
   $('prefCount').checked = !!p.showCount;
   $('prefLayout').checked = !!p.autoLayout;
 }
@@ -367,7 +363,6 @@ function wire() {
   $('organize').addEventListener('click', () => updateWindow('organize'));
   $('collapse').addEventListener('click', () => updateWindow('collapse'));
   $('reset').addEventListener('click', () => updateWindow('reset'));
-  $('domainMode').addEventListener('change', (e) => updateWindow('setDomainMode', { on: e.target.checked }));
 
   $('addRule').addEventListener('click', () => {
     rules.push({ id: newId(), name: '', patterns: '', color: pickColor(rules) });
@@ -413,9 +408,6 @@ function wire() {
     status('設定を保存しました');
   });
   $('prefNative').addEventListener('change', (e) => setPrefs({ nativeGroups: e.target.checked }));
-  $('prefDomainDefault').addEventListener('change', (e) => setPrefs({ domainModeDefault: e.target.checked }));
-  $('prefMinTabs').addEventListener('change', (e) => setPrefs({ domainMinTabs: Number(e.target.value) }));
-  $('prefHost').addEventListener('change', (e) => setPrefs({ domainGranularity: e.target.checked ? 'host' : 'site' }));
   $('prefCount').addEventListener('change', (e) => setPrefs({ showCount: e.target.checked }));
   $('prefLayout').addEventListener('change', (e) => setPrefs({ autoLayout: e.target.checked }));
 

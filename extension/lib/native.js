@@ -1,5 +1,5 @@
-// Only a group ID we created in this browser session grants permission to edit it.
-// Names and colors can also belong to unrelated, user-created groups.
+// Session IDs identify managed groups. After a reload, only a complete
+// match can participate in a merge.
 import { planWindow, tabUrl } from './plan.js';
 
 const nativeKey = id => 'native:' + id;
@@ -64,15 +64,33 @@ export function nativeTargets(tabs, groups, owned, prefs) {
       for (const id of ids) targets.set(id, null);
     }
   }
-  // A manual group or a split can leave too few tabs for a site group.
-  for (const group of groups) {
-    if (!group.key.startsWith('site:')) continue;
-    const eligible = group.tabs.filter(t => targets.get(t.id) === group.key);
-    if (eligible.length < prefs.domainMinTabs) {
-      for (const { id } of eligible) targets.set(id, null);
+  return targets;
+}
+
+// A reload can leave real groups in Chrome without their session IDs.
+// Check every member, including tabs missing from the popup's groups.
+export function matchingGroups(tabs, groups, planned, owned, prefs) {
+  const matches = new Map();
+  if (!prefs.nativeGroups || groups.size === owned.size) return matches;
+  const byKey = new Map(planned.map(g => [g.key, g]));
+  const members = new Map();
+  for (const { id, groupId } of tabs) {
+    if (!groups.has(groupId) || owned.has(groupId)) continue;
+    if (!members.has(groupId)) members.set(groupId, []);
+    members.get(groupId).push(id);
+  }
+  // First classify as if every local group were eligible. The real pass
+  // below reapplies split constraints without the nonmatching groups.
+  const expected = nativeTargets(tabs, planned, new Set(groups.keys()), prefs);
+  for (const [id, ids] of members) {
+    const group = groups.get(id);
+    const plan = byKey.get(expected.get(ids[0]));
+    if (!plan || group.shared || group.title !== plan.name || group.color !== plan.color) continue;
+    if (ids.every(tabId => expected.get(tabId) === plan.key)) {
+      matches.set(id, { key: plan.key, size: ids.length });
     }
   }
-  return targets;
+  return matches;
 }
 
 // chrome.tabs.group can move tabs between windows. Recheck both ends after
@@ -96,10 +114,20 @@ export async function syncTabGroups({ windowId, rules, prefs, state }) {
   if (!prefs.nativeGroups && !owned.size) return true;
   const tabs = await chrome.tabs.query({ windowId });
   const view = planWindow({ windowId, tabs, rules, prefs, state });
-  const targets = nativeTargets(tabs, view.groups, owned, prefs);
+  const matches = matchingGroups(tabs, groups, view.groups, owned, prefs);
+  // Prefer an established destination. With no records left, move the
+  // fewest tabs by keeping the largest matching group.
+  for (const [id, { key, size }] of matches) {
+    const dest = bindings[key];
+    if (dest === undefined || (matches.has(dest) && size > matches.get(dest).size)) bindings[key] = id;
+  }
+  const eligible = new Set([...owned, ...matches.keys()]);
+  const targets = nativeTargets(tabs, view.groups, eligible, prefs);
   const batches = new Map();
   for (const tab of tabs) {
     const key = targets.get(tab.id);
+    // A match permits merging, never ungrouping a previously unknown group.
+    if (key === null && matches.has(tab.groupId)) continue;
     if (key === undefined || tab.groupId === (key === null ? -1 : bindings[key])) continue;
     if (!batches.has(key)) batches.set(key, []);
     batches.get(key).push(tab);
@@ -113,6 +141,8 @@ export async function syncTabGroups({ windowId, rules, prefs, state }) {
       await chrome.tabs.ungroup(tabIds);
     } else if (current.has(bindings[key])) {
       await chrome.tabs.group({ groupId: bindings[key], tabIds });
+      // Leave a standalone matching group alone until a merge actually happens.
+      if (matches.has(bindings[key])) await rememberGroup(bindings[key], windowId, key);
     } else {
       bindings[key] = await chrome.tabs.group({ createProperties: { windowId }, tabIds });
       await rememberGroup(bindings[key], windowId, key);

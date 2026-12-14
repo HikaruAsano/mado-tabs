@@ -5,7 +5,7 @@
 <h1 align="center">Mado Tabs</h1>
 
 <p align="center">
-  Automatically group tabs by their current URL in each Chrome window.
+  Group tabs in each Chrome window using your shared URL rules.
 </p>
 
 <p align="center">
@@ -38,7 +38,7 @@ Requires Google Chrome 116 or later. If you’re upgrading from version 1, [copy
 3. Click **Load unpacked** and select the [`extension` folder](extension/) inside the extracted repository.
 4. Open Chrome’s Extensions menu and pin Mado Tabs to the toolbar.
 
-**Try it out.** Open two GitHub pages in the same window. With the default settings, a group named `github` appears in the tab bar.
+**Try it out.** Open a GitHub page, click Mado Tabs, then open **Shared rules** (共通ルール). Click **＋** next to `github` to create a rule. Open a second GitHub page in that window to see it join the same group.
 
 The popup is in Japanese. This guide includes the Japanese labels alongside their English translations.
 
@@ -48,7 +48,9 @@ Click the Mado Tabs icon, open **Shared rules** (共通ルール), and click **A
 
 **Rules are shared across your Chrome profile. Each window has its own groups.** If you open three GitHub tabs in your work window and one in your research window, the Development group in your research window contains just that one tab.
 
-When you move one or more tabs between windows, they join the destination window’s existing Mado Tabs group for the same rule or site. This also works when you move a whole group. A matching name alone won’t merge groups.
+Only tabs matching a shared rule are grouped. A single match is enough. Other tabs stay under **Ungrouped** (未分類), even if you open several pages from the same site.
+
+When you move tabs or an entire group between windows, matching tabs join the destination window’s group for that rule. If Chrome has kept duplicate groups after a reload, Mado Tabs can merge them automatically. An untracked group qualifies only if its name and color match the rule and **every tab** belongs to that same rule. This can include a manually created group. When none of the matching groups have a saved ID, Mado Tabs keeps the largest one.
 
 ### URL patterns
 
@@ -90,16 +92,9 @@ In **This window** (このウィンドウ), click a tab title to switch to that 
 | Temporarily exclude a tab from grouping | Click **Exclude** (外す) next to the tab. Click **Restore** (戻す) to include it again. |
 | Clear all exclusions in this window | **Organize now** (今すぐ整理) or <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>G</kbd> |
 | Collapse or expand all groups in the popup | **Collapse all** (すべて折りたたむ), **Expand all** (すべて展開), or <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd> |
-| Clear exclusions, expand groups, and restore the default site grouping setting for this window | **Reset view** (表示をリセット). Your shared rules stay intact. |
+| Clear exclusions and expand groups in this window | **Reset view** (表示をリセット). Your shared rules stay intact. |
 
 An exclusion also ends when the tab’s URL changes or you move it to another window. Customize shortcuts at `chrome://extensions/shortcuts`.
-
-### Automatic site grouping
-
-A shared rule can form a group with **a single matching tab**. Mado Tabs groups the remaining tabs by site. By default, a site group appears when **two or more tabs** from that site are open in the same window.
-
-- In **This window**, turn site grouping on or off for the current window.
-- In **Settings** (設定), choose the minimum number of tabs (1–10), whether to treat subdomains as separate sites, and whether new windows start with site grouping enabled.
 
 ## FAQ
 
@@ -108,8 +103,7 @@ A shared rule can form a group with **a single matching tab**. Mado Tabs groups 
 
 Open **Settings** (設定) and make sure **Create groups in Chrome’s tab bar** (Chrome のタブバーにもグループを作る) is on. If it is, check which tabs are eligible.
 
-- Mado Tabs protects manually created groups, shared Chrome groups, and groups that remain after an extension reload or browser restart. To include a tab in automatic grouping, remove it from its existing group in Chrome.
-- Tabs in protected groups count toward popup totals. Only eligible tabs count toward the minimum for a site group in the tab bar.
+- Chrome groups shared with other people stay untouched. Other untracked groups are protected unless they meet the [merge conditions](#shared-rules). Tabs in protected groups still count toward popup totals.
 - Tabs in a split view stay together. Mado Tabs groups them only when both belong in the same group.
 - Pinned tabs, Chrome’s New Tab page, and blank pages stay ungrouped.
 
@@ -151,7 +145,7 @@ Version 1 stores rules temporarily in each window. Closing a window or reloading
 | Storage | What Mado Tabs saves | How long it lasts |
 | --- | --- | --- |
 | `chrome.storage.local` | Rule names, patterns, colors, order, and shared settings | Persists across Chrome restarts in the same profile |
-| `chrome.storage.session` | Collapsed groups, exclusions, site grouping preferences, and the mapping between managed group IDs and rules or sites in each window | Until you close the window or reload the extension |
+| `chrome.storage.session` | Collapsed groups, exclusions, and the mapping between managed group IDs and rules in each window | Until you close the window or reload the extension |
 
 Mado Tabs calculates counts and site suggestions from open tabs. It does not keep a permanent copy of your tab list or browsing history. URLs and domains you add to rules stay on this device in the current Chrome profile.
 

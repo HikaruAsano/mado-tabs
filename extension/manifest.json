@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Mado Tabs",
-  "description": "現在の URL に合わせて Chrome のタブをウィンドウごとに自動でグループ化。整理ルールは同じ Chrome プロファイルで共有します。",
+  "description": "共通ルールに一致する URL のタブだけをウィンドウごとにグループ化します。",
   "version": "2.1.0",
   "minimum_chrome_version": "116",
   "permissions": ["tabs", "tabGroups", "storage"],
